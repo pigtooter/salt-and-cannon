@@ -1,0 +1,61 @@
+// Wire protocol for Salt & Cannon multiplayer.
+// Topology: one player hosts (peer-to-peer star). The host is authoritative for
+// AI ships, cannonballs, damage, prizes and world events. Each client is
+// authoritative for its own ship's movement (feels instant on a phone), and the
+// host sanity-checks it.
+
+export const PROTOCOL_VERSION = 1;
+export const SNAPSHOT_HZ = 12;      // host -> clients world state
+export const PLAYER_STATE_HZ = 15;  // client -> host own-ship state
+export const INTERP_DELAY_MS = 150; // remote entities render this far in the past
+export const MAX_CAPTAINS = 6;
+
+export const MSG = {
+  HELLO: 'hello',        // client -> host  {v, name, colors}
+  WELCOME: 'welcome',    // host -> client  {v, id, hostTime, wind, wx, roster}
+  REJECT: 'reject',      // host -> client  {reason}
+  ROSTER: 'roster',      // host -> all     {captains:[{id,name,colors}]}
+  STATE: 'state',        // client -> host  {seq, x, z, h, speed, sail, turn, aim, aimSide}
+  FIRE: 'fire',          // client -> host  {kind:'port'|'stbd'|'bow'|'keg', aim, t}
+  SNAPSHOT: 'snap',      // host -> all     {t, wind, ships:[...], balls:[...]}
+  EVENT: 'evt',          // host -> all     {type, ...}  hits, sinkings, surrender, storm
+  PING: 'ping',
+  PONG: 'pong',
+};
+
+// Ships are packed as flat arrays to keep snapshots small on mobile data:
+// [netId, kind, x, z, h, speed, sailFrac, hullFrac, flags]
+export const SHIP_FLAGS = { SINKING: 1, SURRENDERED: 2, DISGUISED: 4, FIRESHIP: 8 };
+
+const r1 = v => Math.round(v * 10) / 10;
+const r3 = v => Math.round(v * 1000) / 1000;
+
+export function packShip(s) {
+  let f = 0;
+  if (s.sinking) f |= SHIP_FLAGS.SINKING;
+  if (s.surrendered) f |= SHIP_FLAGS.SURRENDERED;
+  if (s.disguised) f |= SHIP_FLAGS.DISGUISED;
+  if (s.fireship) f |= SHIP_FLAGS.FIRESHIP;
+  return [s.netId, s.kind, r1(s.x), r1(s.z), r3(s.h), r1(s.speed), r3(s.sailFrac ?? 1),
+    r3(s.maxHull ? s.hull / s.maxHull : 1), f];
+}
+
+export function unpackShip(a) {
+  const [netId, kind, x, z, h, speed, sailFrac, hullFrac, f] = a;
+  return {
+    netId, kind, x, z, h, speed, sailFrac, hullFrac,
+    sinking: !!(f & SHIP_FLAGS.SINKING),
+    surrendered: !!(f & SHIP_FLAGS.SURRENDERED),
+    disguised: !!(f & SHIP_FLAGS.DISGUISED),
+    fireship: !!(f & SHIP_FLAGS.FIRESHIP),
+  };
+}
+
+// Room codes avoid look-alike characters so they can be read aloud.
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export function makeRoomCode(n = 5) {
+  let s = '';
+  for (let i = 0; i < n; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  return s;
+}
+export const peerIdForRoom = code => `salt-and-cannon-${code.toUpperCase()}`;

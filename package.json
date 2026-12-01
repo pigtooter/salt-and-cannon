@@ -1,0 +1,20 @@
+{
+  "name": "salt-and-cannon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "itch": "vite build && cd dist && zip -r ../salt-and-cannon-itch.zip .",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "three": "^0.128.0"
+  },
+  "devDependencies": {
+    "vite": "^5.4.21"
+  }
+}

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Salt &amp; Cannon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English+SC&family=Alegreya+Sans:wght@500;700;800&display=swap">
+<style>:root{box-sizing:border-box}body{margin:0;padding:0}[hidden]{display:none!important}</style>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+
+<canvas id="sea" aria-label="Open sea, your ship in view"></canvas>
+<div id="vignette"></div>
+<div id="bolt"></div>
+<div id="flash"></div>
+
+<div id="markers" aria-hidden="true"></div>
+<div id="hud">
+  <div class="top">
+    <div id="log" class="panel">
+      <div><div class="lbl">Doubloons</div><div id="gold">0</div></div>
+      <div>
+        <div class="lbl" id="hullTxt">Hull 100%</div>
+        <div class="hullbar"><div id="hullFill"></div></div>
+      </div>
+      <div id="nav">0.0 kn · In irons</div>
+      <div id="holdTxt">Hold 0/20</div>
+      <div id="crewTxt">32 crew · Steady</div>
+      <div id="dayTxt">Day 1 · Stores 20 days</div>
+      <div id="status"></div>
+    </div>
+    <div class="mid">
+      <div id="skulls" aria-label="Notoriety"></div>
+      <div id="toast" class="panel" role="status"></div>
+    </div>
+    <div class="mapcol">
+      <canvas id="minimap" width="236" height="236" aria-label="Chart"></canvas>
+      <button id="mute" type="button">Sound on</button>
+      <div id="saveTag" aria-hidden="true">Voyage saved</div>
+    </div>
+  </div>
+
+  <div id="center">
+    <div id="boardWrap" hidden>
+      <div id="boardRing"><span>BOARD</span></div>
+      <div class="lbl" style="color:var(--parch)">Hold alongside</div>
+    </div>
+    <button id="dockBtn" type="button" hidden>Dock</button>
+  </div>
+
+  <div class="bottom">
+    <div class="leftctl">
+      <div class="sails">
+        <button class="btn sbtn" id="sailDown" type="button" aria-label="Lower sail">▼</button>
+        <div id="sailTxt">Furled</div>
+        <button class="btn sbtn" id="sailUp" type="button" aria-label="Raise sail">▲</button>
+      </div>
+      <div id="helm" class="panel" aria-label="Helm: drag left or right">
+        <svg id="wheel" viewBox="-50 -50 100 100" aria-hidden="true">
+          <g stroke="#d1a646" stroke-width="4" stroke-linecap="round" fill="none">
+            <circle r="30"/><circle r="9" fill="#15100b"/>
+            <g id="spokes"></g>
+          </g>
+          <circle r="4" fill="#f2e5c4"/>
+        </svg>
+      </div>
+      <div id="helmHint">Turn the wheel to steer</div>
+    </div>
+    <div class="firecol">
+      <div class="fire2">
+        <button class="btn fbtn sm" id="kegBtn" type="button" aria-label="Drop a powder keg astern"><span class="in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10c1.5 2.5 2.2 5.5 2.2 9S18.5 18.5 17 21H7c-1.5-2.5-2.2-5.5-2.2-9S5.5 5.5 7 3zm-1 5.5v1.6h12V8.5zm0 5.4v1.6h12v-1.6z"/></svg><small>Keg <span id="kegN">3</span></small></span></button>
+        <button class="btn fbtn sm" id="colorsBtn" type="button" aria-label="Raise or strike false colors"><span class="in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h1.6v20H5zM8 3h11l-2.6 4.5L19 12H8z"/></svg><small id="colorsTxt">Colors</small></span></button>
+        <button class="btn fbtn sm" id="bowBtn" type="button" aria-label="Fire bow chasers"><span class="in"><b>▲</b><small>Bow</small></span></button>
+      </div>
+      <div class="fire">
+        <button class="btn fbtn" id="portBtn" type="button" aria-label="Aim and fire port broadside"><span class="in"><b>◀</b><small>Port</small></span></button>
+        <button class="btn fbtn" id="stbdBtn" type="button" aria-label="Aim and fire starboard broadside"><span class="in"><b>▶</b><small>Starbd</small></span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="port" hidden>
+  <div class="pcard" role="dialog" aria-labelledby="portName">
+    <div class="phead">
+      <div class="lbl">Docked at</div>
+      <h2 id="portName">Port</h2>
+      <p id="portBlurb"></p>
+      <div class="purse"><span>Doubloons <strong id="portGold">0</strong></span><span>Hold <strong id="portHold">0/20</strong></span><span>Hull <strong id="portHull">100%</strong></span></div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="market" aria-selected="true">Market</button>
+      <button type="button" role="tab" data-tab="yard" aria-selected="false">Shipwright</button>
+      <button type="button" role="tab" data-tab="harbor" aria-selected="false">Harbor</button>
+      <button type="button" role="tab" data-tab="tavern" aria-selected="false">Tavern</button>
+    </div>
+    <div id="portBody" class="pbody" role="tabpanel"></div>
+    <div class="pfoot"><span>The navy keeps clear of the harbor guns.</span><button id="castOff" type="button">Cast off</button></div>
+  </div>
+</div>
+
+<div id="event" hidden>
+  <div class="ecard" role="dialog" aria-modal="true" aria-labelledby="evTitle">
+    <div class="lbl" id="evKicker">Day 1</div>
+    <h2 id="evTitle">Ship's log</h2>
+    <p id="evBody"></p>
+    <div id="evOpts" class="eopts"></div>
+    <button id="evDone" type="button" class="pbtn gold wide" hidden>Continue</button>
+    <p id="evNote" class="enote" hidden><b>From the record</b><span></span></p>
+  </div>
+</div>
+
+<div id="overlay">
+  <div class="card">
+    <h1 id="ovTitle">Salt &amp; Cannon</h1>
+    <p id="ovBody">Take Spanish prizes, keep your crew fed and loyal, and chart unknown islands. Fly false colors to get close, hold a broadside button to aim, and release to fire. Every prize, mutiny, reef and storm is a choice with a cost. Lodge your treasure with the Crown at Port Ashwell, earn a knighthood, and don't sink: when a captain goes down, the voyage goes with him.</p>
+    <div id="ovStats" class="stats" hidden></div>
+    <p id="ovLegacy" class="legacy" hidden></p>
+    <div class="keys">Keyboard: <kbd>A</kbd><kbd>D</kbd> steer · <kbd>W</kbd><kbd>S</kbd> sails · hold <kbd>Q</kbd>/<kbd>E</kbd> to aim, release to fire · <kbd>Space</kbd> bow guns · <kbd>X</kbd> keg · <kbd>C</kbd> false colors · <kbd>F</kbd> dock or land · <kbd>1</kbd>–<kbd>3</kbd> choose</div>
+    <div class="ovBtns"><button id="startBtn" type="button">Set sail</button><button id="newBtn" type="button" hidden>New voyage</button></div>
+    <details id="backup"><summary>Back up or restore a voyage</summary>
+      <div class="bk"><button id="copySave" type="button" class="pbtn">Copy save code</button>
+        <textarea id="saveCode" rows="3" placeholder="Paste a save code here" aria-label="Save code"></textarea>
+        <button id="loadCode" type="button" class="pbtn">Load this voyage</button>
+        <p id="codeMsg" role="status"></p></div></details>
+  </div>
+</div>
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
