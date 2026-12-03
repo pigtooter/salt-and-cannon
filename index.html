@@ -40,6 +40,7 @@
       <canvas id="minimap" width="236" height="236" aria-label="Chart"></canvas>
       <button id="mute" type="button">Sound on</button>
       <div id="saveTag" aria-hidden="true">Voyage saved</div>
+      <div id="netBadge" hidden></div>
     </div>
   </div>
 
@@ -126,6 +127,14 @@
         <textarea id="saveCode" rows="3" placeholder="Paste a save code here" aria-label="Save code"></textarea>
         <button id="loadCode" type="button" class="pbtn">Load this voyage</button>
         <p id="codeMsg" role="status"></p></div></details>
+    <details id="crew"><summary>Sail with friends</summary>
+      <div class="bk">
+        <input id="capName" maxlength="24" placeholder="Your captain's name" aria-label="Captain's name" autocomplete="off">
+        <button id="hostBtn" type="button" class="pbtn">Host a sea</button>
+        <div class="joinRow"><input id="roomIn" maxlength="5" placeholder="Room code" aria-label="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button id="joinBtn" type="button" class="pbtn">Join</button></div>
+        <p id="netMsg" role="status"></p>
+        <button id="leaveBtn" type="button" class="pbtn" hidden>Leave this sea</button>
+      </div></details>
   </div>
 </div>
 

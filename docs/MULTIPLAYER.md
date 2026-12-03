@@ -33,7 +33,7 @@ Star topology: every client connects only to the host, using WebRTC data channel
 
 **0. Untangle the game module.** `src/game.js` is the original 1,900-line closure. Split it along its existing section headers (ocean, ships, firing, simulation, HUD, voyage, events) into modules that share one `G` state object. The goal is to separate **sim** (pure state updates) from **view** (three.js meshes, HUD). This is the biggest task and makes everything after it easier.
 
-**1. Two ships on one sea.** Add Host and Join buttons to the title screen. Each client sends `STATE`, the host relays it, and remote captains appear as ships with their own flag color. No combat yet. This tests NAT traversal on real phones.
+**1. Two ships on one sea. ✅ Done (Dec 2026).** Add Host and Join buttons to the title screen. Each client sends `STATE`, the host relays it, and remote captains appear as ships with their own flag color. No combat yet. This tests NAT traversal on real phones.
 
 **2. Host-run world.** Move AI ship spawning and steering into `HostSim`, and broadcast `SNAPSHOT`. Clients stop running their own AI and render the host's AI ships. Spawning becomes per-captain: each captain gets their own merchants and navy, centered on them, with a global cap.
 
@@ -44,6 +44,23 @@ Star topology: every client connects only to the host, using WebRTC data channel
 **5. Fleet play.** Shared prize splits, a fleet mode where hunters chase whoever has the highest notoriety in the group, and convoy escorts.
 
 **6. Hardening.** Host migration (the oldest client takes over `HostSim` from the last snapshot), a TURN server for players on strict cellular NATs, and reconnect after a dropped connection.
+
+## Status: milestone 1
+
+- **Sail with friends** on the title screen: enter a name, then Host a sea (you get a five-letter room code) or type a code and Join. A link with `?room=ABCDE` opens the panel with the code filled in.
+- Clients send their ship 15×/s. The host relays every captain 12×/s and keeps everyone's wind in step by syncing the game clock.
+- Other captains appear as ships with name labels and wakes, and as teal arrows on the chart. New voyages start abreast, 18 m apart.
+- Captains who leave, or whose phone goes silent for about 8 seconds, are removed. If the host leaves, everyone keeps sailing solo.
+- Each captain still runs their own AI ships, weather and combat (milestone 2 and 3). Cannonballs pass harmlessly through other captains for now.
+
+### Testing locally
+
+```bash
+npm run build && npm run peer     # local signaling server on :9000
+npx vite preview --host           # second terminal
+```
+
+Open `http://localhost:4173/?peer=localhost:9000` in two browser windows, or on phones use your PC's LAN IP for both the page and `?peer=`. `test/e2e_multiplayer.py` automates this with two headless Chromium captains. Without `?peer=`, the game uses PeerJS's free public broker, which is what the itch.io build does.
 
 ## Open questions
 

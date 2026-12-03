@@ -6,6 +6,8 @@
 import Peer from 'peerjs';
 import { MSG, PROTOCOL_VERSION, MAX_CAPTAINS, makeRoomCode, peerIdForRoom } from './protocol.js';
 
+const SILENT_MS = 8000;
+
 class Emitter {
   constructor() { this._h = {}; }
   on(type, fn) { (this._h[type] ||= []).push(fn); return () => this.off(type, fn); }
@@ -26,6 +28,7 @@ export class NetSession extends Emitter {
     this.rtt = 0;
     this._nextId = 1;
     this._pingTimer = null;
+    this._heard = new Map(); // id -> last time any message arrived
   }
 
   get online() { return !!this.peer && !this.peer.destroyed; }
@@ -80,7 +83,7 @@ export class NetSession extends Emitter {
   leave() {
     clearInterval(this._pingTimer);
     for (const c of this.conns.values()) try { c.close(); } catch (e) {}
-    this.conns.clear();
+    this.conns.clear(); this._heard.clear();
     if (this.peer) try { this.peer.destroy(); } catch (e) {}
     this.peer = null; this.isHost = false; this.isConnected = false; this.roster = [];
   }
@@ -107,13 +110,17 @@ export class NetSession extends Emitter {
       }
       if (conn._captainId != null) this._handle(conn._captainId, msg);
     });
-    conn.on('close', () => {
-      const id = conn._captainId; if (id == null) return;
-      this.conns.delete(id);
-      this.roster = this.roster.filter(r => r.id !== id);
-      this.emit('leave', id);
-      this.send({ type: MSG.ROSTER, captains: this.roster });
-    });
+    conn.on('close', () => this._dropClient(conn._captainId));
+  }
+
+  _dropClient(id) {
+    const conn = this.conns.get(id);
+    if (!conn) return;
+    this.conns.delete(id); this._heard.delete(id);
+    try { conn.close(); } catch (e) {}
+    this.roster = this.roster.filter(r => r.id !== id);
+    this.emit('leave', id);
+    this.send({ type: MSG.ROSTER, captains: this.roster });
   }
 
   /** Host: complete a join with the current world state. */
@@ -122,6 +129,7 @@ export class NetSession extends Emitter {
   }
 
   _handle(from, msg) {
+    this._heard.set(from, performance.now());
     if (msg.type === MSG.PING) return this.sendTo(from, { type: MSG.PONG, t: msg.t });
     if (msg.type === MSG.PONG) { const r = performance.now() - msg.t; this.rtt = this.rtt ? this.rtt * 0.8 + r * 0.2 : r; return; }
     if (msg.type === MSG.ROSTER) { this.roster = msg.captains; this.emit('roster', this.roster); return; }
@@ -131,6 +139,18 @@ export class NetSession extends Emitter {
 
   _startPings() {
     clearInterval(this._pingTimer);
-    this._pingTimer = setInterval(() => this.send({ type: MSG.PING, t: performance.now() }), 2000);
+    this._pingTimer = setInterval(() => {
+      this.send({ type: MSG.PING, t: performance.now() });
+      // A phone that locks its screen or loses signal often never sends a clean close.
+      const now = performance.now();
+      for (const id of [...this.conns.keys()]) {
+        const heard = this._heard.get(id) ?? now;
+        if (!this._heard.has(id)) this._heard.set(id, now);
+        if (now - heard > SILENT_MS) {
+          if (this.isHost) this._dropClient(id);
+          else { this.emit('disconnected', 'host'); this.leave(); return; }
+        }
+      }
+    }, 2000);
   }
 }

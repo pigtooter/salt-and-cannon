@@ -59,3 +59,26 @@ export function makeRoomCode(n = 5) {
   return s;
 }
 export const peerIdForRoom = code => `salt-and-cannon-${code.toUpperCase()}`;
+
+// Captain (player ship) state, sent client -> host and relayed in snapshots:
+// [id, x, z, h, speed, sailFrac, turn, hullFrac, flags]
+export const CAPTAIN_FLAGS = { SINKING: 1, DOCKED: 2, DISGUISED: 4 };
+
+export function packCaptain(id, s, extra = {}) {
+  let f = 0;
+  if (s.sinking) f |= CAPTAIN_FLAGS.SINKING;
+  if (extra.docked) f |= CAPTAIN_FLAGS.DOCKED;
+  if (extra.disguised) f |= CAPTAIN_FLAGS.DISGUISED;
+  return [id, r1(s.x), r1(s.z), r3(s.h), r1(s.speed), r3(s.sailFrac), r3(s.turn || 0),
+    r3(s.maxHull ? s.hull / s.maxHull : 1), f];
+}
+
+export function unpackCaptain(a) {
+  const [id, x, z, h, speed, sailFrac, turn, hullFrac, f] = a;
+  return {
+    id, x, z, h, speed, sailFrac, turn, hullFrac,
+    sinking: !!(f & CAPTAIN_FLAGS.SINKING),
+    docked: !!(f & CAPTAIN_FLAGS.DOCKED),
+    disguised: !!(f & CAPTAIN_FLAGS.DISGUISED),
+  };
+}

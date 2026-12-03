@@ -10,6 +10,7 @@ npm run dev        # http://localhost:5173 (also on your LAN, for phone testing)
 npm test
 npm run itch       # builds dist/ and zips it as salt-and-cannon-itch.zip for itch.io
 npm run deploy     # builds and pushes straight to itch.io with butler
+npm run peer       # local PeerJS server for multiplayer testing (see docs/MULTIPLAYER.md)
 ```
 
 ## Publishing to itch.io

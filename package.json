@@ -9,13 +9,16 @@
     "preview": "vite preview --host",
     "itch": "vite build && cd dist && zip -r ../salt-and-cannon-itch.zip .",
     "test": "node --test test/*.test.js",
-    "deploy": "node scripts/deploy.mjs"
+    "deploy": "node scripts/deploy.mjs",
+    "peer": "node scripts/peer-server.mjs"
   },
   "dependencies": {
     "peerjs": "^1.5.5",
     "three": "^0.128.0"
   },
   "devDependencies": {
+    "express": "^4.22.3",
+    "peer": "^1.0.2",
     "vite": "^5.4.21"
   }
 }

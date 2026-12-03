@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import * as net from './net/mp.js';
 
 // Game body moved verbatim from the single-file artifact (Oct 31 2026 build).
 // TODO: split into modules (see docs/MULTIPLAYER.md, milestone 0).
@@ -785,7 +786,7 @@ function startGame(sv){
   ports.forEach((pt,k)=>{ for(const id in pt.glut) pt.glut[id]=sv&&sv.glut&&sv.glut[k]&&sv.glut[k][id]||1; });
   G.over=false; G.overT=0; G.board=0; G.warned=false; G.docked=null; G.hailed=null; G.aim=0; G.paused=false; G.stuck=0; G.rigDmg=0;
   G.galleon=null; G.ally=null; G.allyQuest=false; G.disguise=false; G.saveT=12; G.leftPort=null;
-  G.player=makeShip('player',sv?sv.x:0,sv?sv.z:0,sv?sv.h:G.wind+PI/2); applyStats(!sv);
+  const sp=net.spawnPoint(); G.player=makeShip('player',sv?sv.x:sp.x,sv?sv.z:sp.z,sv?sv.h:G.wind+PI/2); applyStats(!sv);
   if(sv) G.player.hull=Math.min(G.player.maxHull,sv.hull);
   sailLevel=sv?sv.sail:2; setSail(sailLevel); G.player.sailFrac=sailLevel/2; G.player.speed=sv?3:8;
   camPos.set(G.player.x-Math.sin(G.player.h)*30,14,G.player.z-Math.cos(G.player.h)*30);
@@ -1501,7 +1502,31 @@ function moveShip(s,dt,isPlayer){
   const r=Math.hypot(s.x,s.z);
   if(r>1100){ s.x*=1100/r; s.z*=1100/r; if(isPlayer&&!G.warned){ G.warned=true; toast('Uncharted waters. Turn back.',2.4);} }
   else if(isPlayer && r<1000) G.warned=false;
-  // pose
+  poseShip(s,dt,eff);
+  shipFx(s,dt,isPlayer);
+  for(const k of ['1','-1']) if(s.reload[k]>0) s.reload[k]-=dt;
+  if(s.bowReload>0) s.bowReload-=dt;
+}
+// Bow spray and wake particles.
+function shipFx(s,dt,isPlayer){
+  const t=G.t, fx=Math.sin(s.h), fz=Math.cos(s.h), px=Math.cos(s.h), pz=-Math.sin(s.h);
+  // bow spray
+  s.sprayT-=dt;
+  if(s.speed>6 && s.sprayT<=0 && Math.hypot(s.x-camera.position.x,s.z-camera.position.z)<110){
+    s.sprayT=0.16-Math.min(0.1,s.speed*0.005);
+    for(const sd of [1,-1]){ const bx=s.x+fx*6.4+px*sd*1.6, bz=s.z+fz*6.4+pz*sd*1.6;
+      emit(pools.splash,bx,waveH(bx,bz,t)+0.3,bz,px*sd*rand(2,4)+fx*s.speed*0.5,rand(2.5,4.5),pz*sd*rand(2,4)+fz*s.speed*0.5,0.7,0.5,1.0,12);
+      emit(pools.foam,bx,0,bz,px*sd*1.2,0,pz*sd*1.2,1.6,0.5,1.4); }
+  }
+  // wake
+  s.foamT-=dt;
+  if(s.speed>3 && s.foamT<=0){ s.foamT=isPlayer?0.07:0.14; emit(pools.foam,s.x-fx*6.5+rand(-.6,.6),0,s.z-fz*6.5+rand(-.6,.6),-fx*1+rand(-.4,.4),0,-fz*1+rand(-.4,.4),1.8,0.45,1.5+s.speed*0.05); }
+}
+// Positions, tilts and rigs a ship mesh from s.x/z/h/speed/sailFrac/turn.
+// Shared by local physics (moveShip) and remote captains (net/mp.js).
+function poseShip(s,dt,eff){
+  const t=G.t;
+  if(eff==null) eff=effOfOff(offWind(s.h));
   const g=s.mesh.group, fx=Math.sin(s.h), fz=Math.cos(s.h), px=Math.cos(s.h), pz=-Math.sin(s.h);
   const hb=waveH(s.x+fx*6,s.z+fz*6,t), hs=waveH(s.x-fx*6,s.z-fz*6,t), hp=waveH(s.x+px*3,s.z+pz*3,t), hst=waveH(s.x-px*3,s.z-pz*3,t);
   s.y=(hb+hs+hp+hst)/4*0.85;
@@ -1518,19 +1543,6 @@ function moveShip(s,dt,isPlayer){
   for(const sl of s.mesh.sails){ if(sl.userData.uniform) sl.scale.setScalar(sl.scale.x+(sk-sl.scale.x)*Math.min(1,dt*3)); else sl.scale.y+=(sk-sl.scale.y)*Math.min(1,dt*3); }
   s.mesh.flagPivot.rotation.y=rel-PI/2+Math.sin(t*6+s.x)*0.12;
   if(Math.hypot(s.x-camera.position.x,s.z-camera.position.z)<300) animateCloth(s,dt,t,rel,eff);
-  // bow spray
-  s.sprayT-=dt;
-  if(s.speed>6 && s.sprayT<=0 && Math.hypot(s.x-camera.position.x,s.z-camera.position.z)<110){
-    s.sprayT=0.16-Math.min(0.1,s.speed*0.005);
-    for(const sd of [1,-1]){ const bx=s.x+fx*6.4+px*sd*1.6, bz=s.z+fz*6.4+pz*sd*1.6;
-      emit(pools.splash,bx,waveH(bx,bz,t)+0.3,bz,px*sd*rand(2,4)+fx*s.speed*0.5,rand(2.5,4.5),pz*sd*rand(2,4)+fz*s.speed*0.5,0.7,0.5,1.0,12);
-      emit(pools.foam,bx,0,bz,px*sd*1.2,0,pz*sd*1.2,1.6,0.5,1.4); }
-  }
-  // wake
-  s.foamT-=dt;
-  if(s.speed>3 && s.foamT<=0){ s.foamT=isPlayer?0.07:0.14; emit(pools.foam,s.x-fx*6.5+rand(-.6,.6),0,s.z-fz*6.5+rand(-.6,.6),-fx*1+rand(-.4,.4),0,-fz*1+rand(-.4,.4),1.8,0.45,1.5+s.speed*0.05); }
-  for(const k of ['1','-1']) if(s.reload[k]>0) s.reload[k]-=dt;
-  if(s.bowReload>0) s.bowReload-=dt;
 }
 
 function enemyAI(e,dt){
@@ -1838,6 +1850,7 @@ function drawMap(){
     if(e.released) continue;
     c.fillStyle=markColor(e); c.beginPath(); c.arc(x,y,e.kind==='galleon'?8.5:6,0,TAU); c.fill();
     if(e.kind==='galleon'){ c.strokeStyle='#15100b'; c.lineWidth=2; c.stroke(); } }
+  net.drawMap(c,mp);
   // player arrow
   c.translate(R,R); c.rotate(Math.atan2(-Math.cos(p.h),-Math.sin(p.h)));
   c.fillStyle='#f2e5c4'; c.beginPath(); c.moveTo(12,0); c.lineTo(-8,-7); c.lineTo(-4,0); c.lineTo(-8,7); c.closePath(); c.fill();
@@ -1855,13 +1868,15 @@ function drawMap(){
 let last=performance.now();
 function frame(now){
   const dt=Math.min(0.05,(now-last)/1000); last=now;
-  if(!document.hidden) update(dt);
+  if(!document.hidden){ update(dt); net.update(dt); }
   renderer.render(scene,camera);
   requestAnimationFrame(frame);
 }
 
 /* idle scene behind the title card */
 function boot(data){
+  net.attach({THREE,scene,camera,G,$,toast,makeShip,removeShip,poseShip,shipFx,emit:(...a)=>emit(...a),pools,waveH,
+    get sailLevel(){ return sailLevel; }});
   renderTitle();
   G.player=makeShip('player',0,0,G.wind+PI/2); G.player.sailFrac=0.6; sailLevel=1; setSail(1);
   for(let i=0;i<2;i++){ const e=makeShip(i?'navy':'merchant',rand(-60,60),rand(60,120),rand(0,TAU)); G.enemies.push(e); }
