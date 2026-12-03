@@ -203,3 +203,6 @@ canvas#sea{position:fixed;inset:0;width:100%;height:100%;display:block}
 @media (pointer:coarse){ #overlay .keys{display:none} }
 #crew .chk{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
 #crew .chk input{width:18px;height:18px;margin:0;accent-color:var(--brass)}
+/* iOS Safari zooms into any text field under 16px and leaves the page zoomed.
+   16px stops the zoom; the script in main.js puts the page back after the keyboard closes. */
+#crew input[type=text],#crew input:not([type]),#saveCode{font-size:16px!important}
