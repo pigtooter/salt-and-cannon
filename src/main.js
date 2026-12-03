@@ -1,4 +1,5 @@
 import { runGame } from './game.js';
+import { initFullscreen } from './fullscreen.js';
 
 // Phones: when the on-screen keyboard closes, iOS can leave the page scrolled
 // up or sideways. The game is a fixed full-screen layout, so snap it back.
@@ -11,3 +12,4 @@ addEventListener('focusout', e => {
 });
 
 runGame();
+initFullscreen();

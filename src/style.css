@@ -37,7 +37,7 @@ canvas#sea{position:fixed;inset:0;width:100%;height:100%;display:block}
 #toast.show{opacity:1}
 .mapcol{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 #minimap{width:118px;height:118px;border-radius:50%;border:2px solid var(--panel-edge);background:var(--panel);display:block}
-#mute{pointer-events:auto;font:700 11px var(--font-ui);letter-spacing:.1em;text-transform:uppercase;color:var(--parch);background:var(--panel);border:1px solid var(--panel-edge);border-radius:4px;padding:5px 9px;cursor:pointer}
+#mute,#fsBtn{pointer-events:auto;font:700 11px var(--font-ui);letter-spacing:.1em;text-transform:uppercase;color:var(--parch);background:var(--panel);border:1px solid var(--panel-edge);border-radius:4px;padding:5px 9px;cursor:pointer}
 #center{place-self:center;display:flex;flex-direction:column;align-items:center;gap:10px}
 #boardWrap{display:flex;flex-direction:column;align-items:center;gap:6px}
 #dockBtn{pointer-events:auto;font:800 13px var(--font-ui);letter-spacing:.12em;text-transform:uppercase;padding:12px 18px;border-radius:6px;background:var(--brass);color:var(--tar);border:0;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.35)}
@@ -206,3 +206,4 @@ canvas#sea{position:fixed;inset:0;width:100%;height:100%;display:block}
 /* iOS Safari zooms into any text field under 16px and leaves the page zoomed.
    16px stops the zoom; the script in main.js puts the page back after the keyboard closes. */
 #crew input[type=text],#crew input:not([type]),#saveCode{font-size:16px!important}
+#fsBtn{margin-top:6px}
