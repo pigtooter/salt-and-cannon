@@ -21,6 +21,10 @@ const puppets = new Map();   // client only: world ship netId -> ship in G.enemi
 const gone = new Set();      // client only: netIds already sunk and removed here
 let nextNetId = 1;           // host only
 let credit = null;           // host only: captain id whose hit is being applied right now
+let pvpOn = true;            // room setting chosen by the host
+let idSeq = 0;               // for crate/keg/quest-ship ids
+const pendingShare = new Map(); // client: tmp id -> ship waiting for a world id
+let lastHit = null;          // {by, t} the last captain who hurt us
 
 /** Where to find the PeerJS signaling server. Defaults to PeerJS's free cloud broker.
  *  Override for local testing with ?peer=localhost:9000 or VITE_PEER_HOST/PORT/PATH/SECURE. */
@@ -54,6 +58,12 @@ export function attach(hooks) {
   roomIn.addEventListener('input', () => { roomIn.value = roomIn.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
   roomIn.addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
   $('hostBtn').addEventListener('click', hostSea);
+  const pvpChk = $('pvpChk');
+  try { const v = localStorage.getItem('sc-pvp'); if (v != null) pvpChk.checked = v === '1'; } catch (e) {}
+  pvpChk.addEventListener('change', () => {
+    try { localStorage.setItem('sc-pvp', pvpChk.checked ? '1' : '0'); } catch (e) {}
+    if (isHost()) { pvpOn = pvpChk.checked; session.send({ type: MSG.EVENT, e: 'rules', pvp: pvpOn }); }
+  });
   $('joinBtn').addEventListener('click', joinSea);
   $('leaveBtn').addEventListener('click', () => { leaveSea(); msg('You left the sea.'); });
   addEventListener('beforeunload', () => session && session.leave());
@@ -66,8 +76,10 @@ export function attach(hooks) {
 const myName = () => (api.$('capName').value.trim() || 'Captain').slice(0, 24);
 function msg(html) { api.$('netMsg').innerHTML = html; }
 function setBusy(b) { for (const id of ['hostBtn', 'joinBtn', 'roomIn', 'capName']) api.$(id).disabled = b; }
+function rulesText() { return pvpOn ? 'Captains can fire on each other.' : 'Captains\' shots pass harmlessly through each other.'; }
 function setOnline(on) {
   setBusy(on);
+  api.$('pvpChk').disabled = on && !(session && session.isHost);
   api.$('leaveBtn').hidden = !on;
   api.$('netBadge').hidden = !on;
 }
@@ -80,6 +92,7 @@ async function hostSea() {
   wireSession();
   try {
     const code = await session.host({ name });
+    pvpOn = api.$('pvpChk').checked;
     setOnline(true);
     msg(`Room <b>${code}</b>. Give this code to your crew, then set sail.`);
   } catch (err) {
@@ -101,9 +114,10 @@ async function joinSea() {
     const w = await session.join(code, { name });
     clearTimeout(timeout);
     if (typeof w.t === 'number') api.G.t = w.t;
+    pvpOn = w.pvp !== false; api.$('pvpChk').checked = pvpOn;
     setOnline(true);
     const n = session.roster.length;
-    msg(`Aboard room <b>${code}</b> with ${n - 1} other ${n - 1 === 1 ? 'captain' : 'captains'}. Set sail when ready.`);
+    msg(`Aboard room <b>${code}</b> with ${n - 1} other ${n - 1 === 1 ? 'captain' : 'captains'}. ${rulesText()} Set sail when ready.`);
   } catch (err) {
     clearTimeout(timeout);
     if (session) { session.leave(); session = null; }
@@ -121,6 +135,10 @@ function leaveSea() {
   for (const e of puppets.values()) { e.puppet = false; e.buf = null; }
   puppets.clear(); gone.clear();
   setOnline(false);
+  for (const e of pendingShare.values()) delete e.tmpId;
+  pendingShare.clear(); lastHit = null;
+  // kegs from other captains would never go off now
+  for (const k of [...api.G.kegList]) if (k.remote) api.remoteKegBoom(k.kid);
 }
 
 function friendly(err) {
@@ -136,7 +154,7 @@ function nameOf(id) { const r = session && session.roster.find(c => c.id === id)
 function wireSession() {
   const s = session;
   s.on('join', (id, hello) => {
-    s.welcome(id, { t: api.G.t });
+    s.welcome(id, { t: api.G.t, pvp: pvpOn });
     if (api.G.running) api.toast(`Captain ${hello.name || 'someone'} has joined your sea.`, 3);
   });
   s.on('leave', id => {
@@ -165,6 +183,31 @@ function wireSession() {
       pushRemote(c[0], c);
     }
     if (Array.isArray(m.ships)) applyWorld(m.ships);
+    if (Array.isArray(m.wx)) applyWeather(m.wx);
+  });
+  // Messages any captain may send. The host relays them to everyone else.
+  const RELAY = [MSG.CRATE, MSG.TAKE, MSG.KEG, MSG.BOOM, MSG.CAPSUNK];
+  for (const type of RELAY) s.on(type, (from, m) => {
+    if (s !== session) return;
+    if (s.isHost) { m.from = from; s.send(m, from); } // stamp the real sender
+    onShared(m);
+  });
+  s.on(MSG.SPAWN, (from, m) => { // host: a client hands us a quest ship
+    if (s !== session || !s.isHost) return;
+    const kinds = ['galleon', 'navy', 'ally', 'merchant'];
+    if (!kinds.includes(m.kind)) return;
+    const e = api.makeShip(m.kind, +m.x || 0, +m.z || 0, +m.h || 0);
+    e.speed = +m.speed || 0; e.quest = !!m.quest; e.ownerCap = from; e.netId = nextNetId++;
+    api.G.enemies.push(e);
+    s.sendTo(from, { type: MSG.SPAWNED, tmp: m.tmp, id: e.netId });
+  });
+  s.on(MSG.SPAWNED, (_from, m) => { // client: our quest ship now lives on the host
+    if (s !== session) return;
+    const e = pendingShare.get(m.tmp); pendingShare.delete(m.tmp);
+    if (!e || !api.G.enemies.includes(e)) return;
+    delete e.tmpId;
+    e.puppet = true; e.netId = m.id; e.buf = new InterpBuffer(); e.seen = performance.now();
+    puppets.set(m.id, e);
   });
   s.on(MSG.FIRE, (from, m) => {
     if (s !== session) return;
@@ -191,7 +234,8 @@ function wireSession() {
   s.on(MSG.PRIZE, (from, m) => { // host: a client boarded one of our ships
     if (s !== session || !s.isHost) return;
     const e = api.G.enemies.find(x => x.netId === m.id);
-    if (!e || e.sinking || e.released || !e.struck) return; // someone else got her first
+    if (!e || e.sinking || e.released) return;
+    if (!e.struck && !(m.o === 'release' && e.ownerCap === from)) return; // someone else got her first
     if (e === api.G.galleon) api.G.galleon = null;
     if (m.o === 'burn') { e.coin = 0; e.cargo = {}; e.sinking = 0.001; }
     else if (m.o === 'release') { e.coin = 0; e.cargo = {}; e.released = true; }
@@ -199,10 +243,12 @@ function wireSession() {
   });
   s.on(MSG.EVENT, (_from, m) => { // client: world news from the host
     if (s !== session) return;
+    if (m.e === 'rules') { pvpOn = !!m.pvp; api.$('pvpChk').checked = pvpOn; if (api.G.running) api.toast(rulesText(), 2.6); return; }
     const e = puppets.get(m.id);
     if (m.e === 'sunk') {
       if (!e || e.sinking) return;
-      if (m.by === s.myId) { e.puppet = false; api.sinkShip(e, false); e.puppet = true; } // our shot: our gold and notoriety
+      const ours = m.by === s.myId || (e.kind === 'ally' && e === api.G.ally); // our shot, or our Swallow lost
+      if (ours) { e.puppet = false; api.sinkShip(e, false); e.puppet = true; } // our gold and notoriety
       else e.sinking = 0.001;
     } else if (m.e === 'struck' && e && m.by === s.myId) {
       api.toast(({ navy: 'The navy frigate', merchant: 'The merchant', galleon: 'The treasure galleon' }[e.kind] || 'She') +
@@ -264,7 +310,7 @@ export function update(dt) {
         if (mine) caps.push(packCaptain(0, p, { docked: !!G.docked, disguised: G.disguise }));
         const ships = [];
         for (const e of G.enemies) { if (e.netId == null) e.netId = nextNetId++; ships.push(packShip(e)); }
-        if (session.conns.size) session.send({ type: MSG.SNAPSHOT, t: G.t, caps, ships });
+        if (session.conns.size) session.send({ type: MSG.SNAPSHOT, t: G.t, caps, ships, wx: [G.wx.phase, Math.round(G.wx.t * 10) / 10] });
       } else if (session.isConnected) {
         sendT = 1 / PLAYER_STATE_HZ;
         if (mine) session.send({ type: MSG.STATE, c: packCaptain(session.myId, p, { docked: !!G.docked, disguised: G.disguise }), n: G.notoriety });
@@ -320,6 +366,12 @@ const portSafe = s => { const [, d] = api.nearestPort(s.x, s.z); return d < 115;
 /** Host: the captain an AI ship should go after (nearest), or null to use the local player as before. */
 export function aiTarget(e) {
   if (!hostingOthers()) return null;
+  if (e.kind === 'ally') { // the Swallow sticks with the captain whose quest she is
+    if (e.ownerCap == null || e.ownerCap === 0) return null;
+    const c = captains().find(c => !c.me && c.s.capId === e.ownerCap);
+    if (c) { c.safe = portSafe(c.s); return c; }
+    return null;
+  }
   let best = null, bd = Infinity;
   for (const c of captains()) { const d = Math.hypot(c.s.x - e.x, c.s.z - e.z); if (d < bd) { bd = d; best = c; } }
   if (!best || best.me) return null;
@@ -396,6 +448,8 @@ function applyWorld(list) {
     if ((e.sinking && e.sinking > 7) || now - (e.seen || 0) > 3000) {
       api.removeShip(e); const i = G.enemies.indexOf(e); if (i >= 0) G.enemies.splice(i, 1);
       puppets.delete(id); if (e.sinking) gone.add(id);
+      if (e === G.galleon) { G.galleon = null; if (!e.sinking && G.running) api.toast('The treasure galleon slipped over the horizon.', 2.8); }
+      if (e === G.ally) { G.ally = null; G.allyQuest = false; }
     }
   }
 }
@@ -408,6 +462,80 @@ export function posePuppet(e, dt) {
   e.x = st.x; e.z = st.z; e.h = st.h; e.speed = st.speed; e.sailFrac = st.sailFrac; e.turn = st.turn;
   api.poseShip(e, dt);
   api.shipFx(e, dt, false);
+}
+
+// ---------- shared things: crates, kegs, quest ships, weather, captain vs captain ----------
+const myId = () => (session && session.myId) || 0;
+const sendShared = m => { if (online() && (session.isHost || session.isConnected)) session.send(m); };
+
+export const newId = () => `${myId()}.${++idSeq}.${Math.floor(Math.random() * 1e6)}`;
+export const pvp = () => isHost() || isClient() ? pvpOn : false;
+
+/** Host: run fn as if captain `cap` had done it (for an ally's shots). */
+export function withCredit(cap, fn) {
+  if (cap == null || cap === 0 || !isHost()) return fn();
+  const prev = credit; credit = cap;
+  try { return fn(); } finally { credit = prev; }
+}
+
+export function crateSpawned(c) { sendShared({ type: MSG.CRATE, cid: c.cid, x: c.x, z: c.z, id: c.id, units: c.units, vx: c.vx, vz: c.vz }); }
+export function crateTaken(c) { sendShared({ type: MSG.TAKE, cid: c.cid, units: c.units }); }
+export function kegDropped(k) { sendShared({ type: MSG.KEG, kid: k.kid, x: k.x, z: k.z }); }
+export function kegBoom(k) { if (k.kid) sendShared({ type: MSG.BOOM, kid: k.kid }); }
+
+function onShared(m) {
+  const G = api.G;
+  if (m.type === MSG.CRATE) { if (!G.crates.some(c => c.cid === m.cid)) api.spawnCrate(+m.x, +m.z, m.id, m.units | 0, m.cid, +m.vx || 0, +m.vz || 0); }
+  else if (m.type === MSG.TAKE) api.setCrateUnits(m.cid, m.units | 0);
+  else if (m.type === MSG.KEG) api.addRemoteKeg(m.kid, +m.x, +m.z, m.from ?? captainOfId(m.kid));
+  else if (m.type === MSG.BOOM) api.remoteKegBoom(m.kid);
+  else if (m.type === MSG.CAPSUNK) {
+    const by = m.by, v = m.from ?? m.v;
+    if (by === myId()) {
+      const prize = Math.max(0, m.prize | 0);
+      G.gold += prize; G.notoriety += 1;
+      api.toast(`You sank Captain ${nameOf(v)}! +${prize} doubloons from her strongroom.`, 3.6);
+    } else if (G.running) api.toast(`Captain ${nameOf(by)} has sunk Captain ${nameOf(v)}.`, 3.2);
+  }
+}
+const captainOfId = id => +String(id).split('.')[0];
+
+/** A quest ship we just created: hand it to the host so every captain sees it. */
+export function share(e) {
+  if (!isClient()) return;
+  e.tmpId = newId(); pendingShare.set(e.tmpId, e);
+  session.send({ type: MSG.SPAWN, tmp: e.tmpId, kind: e.kind, x: e.x, z: e.z, h: e.h, speed: e.speed, quest: !!e.quest });
+}
+
+function applyWeather([phase, t]) {
+  const G = api.G, live = G.running && !G.over;
+  if (phase !== G.wx.phase) {
+    if (phase === 'brewing' && live) api.toast('The glass is falling. A storm is coming: shorten sail or risk the rigging.', 4);
+    if (phase === 'clearing' && live) api.toast('The storm is blowing itself out.', 2.6);
+    G.wx.phase = phase;
+  }
+  if (typeof t === 'number') G.wx.t = t;
+}
+
+/** Remote captains near a point (for kegs). */
+export function captainNear(x, z, r) {
+  for (const c of remotes.values()) if (c.ship && !c.ship.sinking && Math.hypot(c.ship.x - x, c.ship.z - z) < r) return true;
+  return false;
+}
+/** Does a ball at x,y,z touch another captain's ship? (cosmetic on the shooter's screen) */
+export function captainHit(x, y, z, hitTest) {
+  for (const c of remotes.values()) if (c.ship && hitTest(c.ship, x, y, z)) return c.ship;
+  return null;
+}
+/** Another captain just hurt us. */
+export function hitBy(cap) { if (cap != null) lastHit = { by: cap, t: performance.now() }; }
+/** We went down. If another captain did it in the last 20 s, they get credit and half our purse. */
+export function captainSunk() {
+  if (!lastHit || performance.now() - lastHit.t > 20000 || !pvp()) return;
+  const m = { type: MSG.CAPSUNK, by: lastHit.by, v: myId(), prize: Math.round(api.G.gold * 0.5) };
+  lastHit = null;
+  sendShared(m);
+  if (isHost()) onShared({ ...m, from: 0 }); // the host's own news reaches no one else through relay
 }
 
 /** Draws other captains on the chart. mp maps world x,z to chart pixels. */

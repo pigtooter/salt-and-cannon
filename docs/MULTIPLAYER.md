@@ -39,7 +39,7 @@ Star topology: every client connects only to the host, using WebRTC data channel
 
 **3. Combat. ✅ Co-op against AI done (Dec 2026).** Clients send `FIRE` and the host simulates the balls and sends `EVT hit/sink/surrender`. AI ships target the nearest captain. Notoriety stays per captain, so El Draque hunters go after the right player.
 
-**4. Captain vs captain.** PvP is opt-in. Flying the black flag (the existing false-colors toggle, reversed) marks you as hostile. Sinking another captain sends their loot to the sea as crates. Permadeath is unchanged.
+**4. Captain vs captain. ✅ Done (Dec 2026), as a host setting instead of the black flag.** PvP is opt-in. Flying the black flag (the existing false-colors toggle, reversed) marks you as hostile. Sinking another captain sends their loot to the sea as crates. Permadeath is unchanged.
 
 **5. Fleet play.** Shared prize splits, a fleet mode where hunters chase whoever has the highest notoriety in the group, and convoy escorts.
 
@@ -59,9 +59,19 @@ Star topology: every client connects only to the host, using WebRTC data channel
 - **Shots are shared.** Every broadside and bow shot is broadcast and replayed on every screen. Replayed captain shots are cosmetic (`owner:'remote'`). AI broadsides are replayed as real enemy fire on each client, so each client resolves hits on its own ship.
 - **Hits go to the host.** When a client's ball, keg or fireship hits a puppet, the client sends `HIT` and the host applies `damage()`. If that sinks her or makes her strike, the host sends `EVT` crediting that captain: they get the toast, the doubloons, the floating cargo and the notoriety, and the host gets nothing.
 - **Prizes.** Any captain can board a ship that struck. The boarder sends `PRIZE` (burn, release or fireship) and the host applies it. If two captains board the same ship at once, both get the plunder screen, but only the first result counts on the host.
-- **Not shared yet:** weather/storms, crates and kegs (each captain sees their own), and quest ships a client starts (treasure galleons from boarding or rumors, the Swallow). Those stay local to that captain. Captains still can't damage each other (milestone 4). If the host is sitting on the title screen, the world keeps running for the others. If the host leaves, each captain's mirrored ships become their own and their voyage carries on solo.
+- If the host is sitting on the title screen, the world keeps running for the others. If the host leaves, each captain's mirrored ships become their own and their voyage carries on solo.
 
 `test/e2e_coop.py` checks all of this with two headless captains.
+
+## Status: shared world and captain vs captain
+
+- **Storms.** The host's weather (`G.wx` phase and timer) rides along in every snapshot. Clients follow it and never start or end a storm on their own, so everyone gets the same warning, the same squall and the same clearing.
+- **Crates.** Each crate has a global id. Whoever's sinking spawns it broadcasts it, and every pickup broadcasts how many units are left, so a crate vanishes for everyone once someone takes it all. If two captains grab the same crate in the same instant, both get it.
+- **Powder kegs.** Kegs show up on every screen. The keg's owner decides when it goes off (enemy or, with fighting on, another captain within 10.5 m, or the fuse runs out) and broadcasts it. Every screen plays the blast, and each captain applies the damage to their own ship.
+- **Quest ships.** When a client starts a quest (treasure galleon and escort, the Swallow and her pursuers), the ships are handed to the host (`SPAWN` then `SPAWNED`) and become ordinary world ships that everyone sees, fights and can board. The quest itself stays with the captain who started it: their chart marker, their Swallow reward. The Swallow follows her own captain, her shots are credited to that captain, and the navy will engage any Swallow nearer than its captain.
+- **Captain vs captain.** "Captains can fire on each other" on the lobby panel, on by default. The host's setting is the room's and can be changed mid-voyage. Each captain's screen decides whether another captain's ball or keg hit them (the view the victim saw wins). A captain sunk within 20 s of being hit by another captain credits that captain with half their purse and a point of notoriety, and everyone hears about it.
+
+`test/e2e_shared.py` checks storms, quest ships, crates, kegs, broadsides with fighting on and off, and the sinking credit.
 
 ### Testing locally
 

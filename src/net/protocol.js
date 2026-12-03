@@ -21,6 +21,13 @@ export const MSG = {
   EVENT: 'evt',          // host -> all     {e:'sunk'|'struck', id, by, sur}
   HIT: 'hit',            // client -> host  {id, amt, sur, x, y, z}  a client's shot landed on a world ship
   PRIZE: 'prize',        // client -> host  {id, o:'burn'|'release'|'fireship'}  a client boarded a world ship
+  SPAWN: 'spawn',        // client -> host  {tmp, kind, x, z, h, speed, quest}  hand a quest ship to the host
+  SPAWNED: 'spawned',    // host -> client  {tmp, id}  ...which now has this world id
+  CRATE: 'crate',        // any -> all      {cid, x, z, id, units, vx, vz}  cargo afloat
+  TAKE: 'take',          // any -> all      {cid, units}  units left after someone picked some up
+  KEG: 'keg',            // any -> all      {kid, x, z}  a powder keg dropped
+  BOOM: 'boom',          // any -> all      {kid}  ...and its owner says it went off
+  CAPSUNK: 'capsunk',    // any -> all      {by, v, prize}  a captain was sunk by another captain
   PING: 'ping',
   PONG: 'pong',
 };
