@@ -18,14 +18,16 @@ export const MSG = {
   STATE: 'state',        // client -> host  {seq, x, z, h, speed, sail, turn, aim, aimSide}
   FIRE: 'fire',          // client -> host  {kind:'port'|'stbd'|'bow'|'keg', aim, t}
   SNAPSHOT: 'snap',      // host -> all     {t, wind, ships:[...], balls:[...]}
-  EVENT: 'evt',          // host -> all     {type, ...}  hits, sinkings, surrender, storm
+  EVENT: 'evt',          // host -> all     {e:'sunk'|'struck', id, by, sur}
+  HIT: 'hit',            // client -> host  {id, amt, sur, x, y, z}  a client's shot landed on a world ship
+  PRIZE: 'prize',        // client -> host  {id, o:'burn'|'release'|'fireship'}  a client boarded a world ship
   PING: 'ping',
   PONG: 'pong',
 };
 
 // Ships are packed as flat arrays to keep snapshots small on mobile data:
-// [netId, kind, x, z, h, speed, sailFrac, hullFrac, flags]
-export const SHIP_FLAGS = { SINKING: 1, SURRENDERED: 2, DISGUISED: 4, FIRESHIP: 8 };
+// [netId, kind, x, z, h, speed, sailFrac, hullFrac, flags, turn]
+export const SHIP_FLAGS = { SINKING: 1, SURRENDERED: 2, DISGUISED: 4, FIRESHIP: 8, RELEASED: 16 };
 
 const r1 = v => Math.round(v * 10) / 10;
 const r3 = v => Math.round(v * 1000) / 1000;
@@ -33,17 +35,19 @@ const r3 = v => Math.round(v * 1000) / 1000;
 export function packShip(s) {
   let f = 0;
   if (s.sinking) f |= SHIP_FLAGS.SINKING;
-  if (s.surrendered) f |= SHIP_FLAGS.SURRENDERED;
+  if (s.surrendered || s.struck) f |= SHIP_FLAGS.SURRENDERED;
+  if (s.released) f |= SHIP_FLAGS.RELEASED;
   if (s.disguised) f |= SHIP_FLAGS.DISGUISED;
   if (s.fireship) f |= SHIP_FLAGS.FIRESHIP;
   return [s.netId, s.kind, r1(s.x), r1(s.z), r3(s.h), r1(s.speed), r3(s.sailFrac ?? 1),
-    r3(s.maxHull ? s.hull / s.maxHull : 1), f];
+    r3(s.maxHull ? Math.max(0, s.hull) / s.maxHull : 1), f, r3(s.turn || 0)];
 }
 
 export function unpackShip(a) {
-  const [netId, kind, x, z, h, speed, sailFrac, hullFrac, f] = a;
+  const [netId, kind, x, z, h, speed, sailFrac, hullFrac, f, turn = 0] = a;
   return {
-    netId, kind, x, z, h, speed, sailFrac, hullFrac,
+    netId, kind, x, z, h, speed, sailFrac, hullFrac, turn,
+    released: !!(f & SHIP_FLAGS.RELEASED),
     sinking: !!(f & SHIP_FLAGS.SINKING),
     surrendered: !!(f & SHIP_FLAGS.SURRENDERED),
     disguised: !!(f & SHIP_FLAGS.DISGUISED),

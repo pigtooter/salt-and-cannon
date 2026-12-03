@@ -35,9 +35,9 @@ Star topology: every client connects only to the host, using WebRTC data channel
 
 **1. Two ships on one sea. ✅ Done (Dec 2026).** Add Host and Join buttons to the title screen. Each client sends `STATE`, the host relays it, and remote captains appear as ships with their own flag color. No combat yet. This tests NAT traversal on real phones.
 
-**2. Host-run world.** Move AI ship spawning and steering into `HostSim`, and broadcast `SNAPSHOT`. Clients stop running their own AI and render the host's AI ships. Spawning becomes per-captain: each captain gets their own merchants and navy, centered on them, with a global cap.
+**2. Host-run world. ✅ Done (Dec 2026).** Move AI ship spawning and steering into `HostSim`, and broadcast `SNAPSHOT`. Clients stop running their own AI and render the host's AI ships. Spawning becomes per-captain: each captain gets their own merchants and navy, centered on them, with a global cap.
 
-**3. Combat.** Clients send `FIRE` and the host simulates the balls and sends `EVT hit/sink/surrender`. AI ships target the nearest captain. Notoriety stays per captain, so El Draque hunters go after the right player.
+**3. Combat. ✅ Co-op against AI done (Dec 2026).** Clients send `FIRE` and the host simulates the balls and sends `EVT hit/sink/surrender`. AI ships target the nearest captain. Notoriety stays per captain, so El Draque hunters go after the right player.
 
 **4. Captain vs captain.** PvP is opt-in. Flying the black flag (the existing false-colors toggle, reversed) marks you as hostile. Sinking another captain sends their loot to the sea as crates. Permadeath is unchanged.
 
@@ -51,7 +51,17 @@ Star topology: every client connects only to the host, using WebRTC data channel
 - Clients send their ship 15×/s. The host relays every captain 12×/s and keeps everyone's wind in step by syncing the game clock.
 - Other captains appear as ships with name labels and wakes, and as teal arrows on the chart. New voyages start abreast, 18 m apart.
 - Captains who leave, or whose phone goes silent for about 8 seconds, are removed. If the host leaves, everyone keeps sailing solo.
-- Each captain still runs their own AI ships, weather and combat (milestone 2 and 3). Cannonballs pass harmlessly through other captains for now.
+
+## Status: milestones 2 and 3 (co-op)
+
+- **The host runs every AI ship.** Merchants and navy spawn around every captain (two extra ships per joined captain, up to six), despawn only when far from all captains, and hunt whichever captain is nearest. Spawn pressure follows the most notorious captain.
+- **Clients mirror the host's ships.** They appear in each client's `G.enemies` as *puppets* (`e.puppet`), posed from 12 Hz snapshots with interpolation, so markers, minimap, boarding and kegs all work against them unchanged.
+- **Shots are shared.** Every broadside and bow shot is broadcast and replayed on every screen. Replayed captain shots are cosmetic (`owner:'remote'`). AI broadsides are replayed as real enemy fire on each client, so each client resolves hits on its own ship.
+- **Hits go to the host.** When a client's ball, keg or fireship hits a puppet, the client sends `HIT` and the host applies `damage()`. If that sinks her or makes her strike, the host sends `EVT` crediting that captain: they get the toast, the doubloons, the floating cargo and the notoriety, and the host gets nothing.
+- **Prizes.** Any captain can board a ship that struck. The boarder sends `PRIZE` (burn, release or fireship) and the host applies it. If two captains board the same ship at once, both get the plunder screen, but only the first result counts on the host.
+- **Not shared yet:** weather/storms, crates and kegs (each captain sees their own), and quest ships a client starts (treasure galleons from boarding or rumors, the Swallow). Those stay local to that captain. Captains still can't damage each other (milestone 4). If the host is sitting on the title screen, the world keeps running for the others, but if the host leaves, everyone's world freezes as it was and new ships stop spawning until they reload.
+
+`test/e2e_coop.py` checks all of this with two headless captains.
 
 ### Testing locally
 

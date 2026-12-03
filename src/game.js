@@ -753,7 +753,7 @@ let sailLevel=0;
 function toast(msg,dur){ const el=$('toast'); el.textContent=msg; el.classList.add('show'); G.toastT=dur||2.6; }
 
 function freeSpot(minD,maxD){
-  const p=G.player;
+  const p=net.spawnCenter()||G.player;
   for(let i=0;i<40;i++){
     const a=rand(0,TAU), d=rand(minD,maxD), x=p.x+Math.sin(a)*d, z=p.z+Math.cos(a)*d;
     if(Math.hypot(x,z)>1050) continue;
@@ -764,6 +764,7 @@ function freeSpot(minD,maxD){
   return {x:p.x+300,z:p.z};
 }
 function spawnEnemy(kind){
+  if(net.isClient()) return null; // the host runs the world's ships
   const s=freeSpot(240,380); const e=makeShip(kind,s.x,s.z,rand(0,TAU)); e.speed=e.maxSpeed*0.6; G.enemies.push(e); return e;
 }
 
@@ -807,8 +808,12 @@ function fire(ship,side){
   else ship.reload[side]=rand(3,4.2);
   gunOffsets(ship.guns).forEach((z,i)=>G.pending.push({at:G.t+i*0.09+rand(0,.05),ship,side,z,sur}));
   if(ship.kind!=='player') G.lastCombat=G.t;
+  if(ship===G.player) net.playerFired(side,sur,ship.guns); else if(ship.netId!=null) net.aiFired(ship,side);
   return true;
 }
+// Replays a broadside or bow shot from another peer: no reload, no flag change.
+function remoteFire(ship,side,sur){ gunOffsets(ship.guns).forEach((z,i)=>G.pending.push({at:G.t+i*0.09+rand(0,.05),ship,side,z,sur})); }
+function remoteBow(ship){ G.pending.push({at:G.t,ship,bow:true,z:0.55},{at:G.t+0.11,ship,bow:true,z:-0.55}); }
 function launch(ship,side,zOff,sur){
   if(ship.sinking) return;
   const h=ship.h, fx=Math.sin(h), fz=Math.cos(h), px=Math.cos(h)*side, pz=-Math.sin(h)*side;
@@ -816,19 +821,20 @@ function launch(ship,side,zOff,sur){
   const spread=(ship.kind==='player'?0.04:0.09)+G.storm*0.05;
   const vx=px*BALL_V+fx*(ship.speed+rand(-1,1))+rand(-spread,spread)*BALL_V, vz=pz*BALL_V+fz*(ship.speed+rand(-1,1))+rand(-spread,spread)*BALL_V;
   const m=new THREE.Mesh(ballGeo,ballMat); m.position.set(x,y,z); scene.add(m);
-  G.balls.push({m,x,y,z,vx,vy:rand(6.5,8),vz,owner:ship.kind==='player'||ship.kind==='ally'?'player':'enemy',life:4,dmg:sur?BALL_DMG*2:0,sur,ally:ship.kind==='ally'});
+  G.balls.push({m,x,y,z,vx,vy:rand(6.5,8),vz,owner:ship.remote?'remote':ship.kind==='player'||ship.kind==='ally'?'player':'enemy',life:4,dmg:sur?BALL_DMG*2:0,sur,ally:ship.kind==='ally'});
   for(let i=0;i<4;i++) emit(pools.smoke,x+px*rand(0,2),y+rand(0,.6),z+pz*rand(0,2),px*rand(2,6)+rand(-1,1),rand(.6,1.6),pz*rand(2,6)+rand(-1,1),rand(1.6,2.4),rand(.8,1.3),rand(2.6,4));
   emit(pools.fire,x+px*.6,y,z+pz*.6,px*3,0,pz*3,0.18,0.9,1.8);
   const dist=Math.hypot(ship.x-G.player.x,ship.z-G.player.z);
   if(dist<160){ flashLight.position.set(x+px,y+0.6,z+pz); flashLight.distance=34; flashLight.intensity=Math.max(flashLight.intensity,2.4); }
-  boom(ship.kind==='player'?0.6/Math.sqrt(ship.guns/3):clamp(0.7-dist/300,0,0.6));
-  if(ship.kind==='player') G.shake=Math.max(G.shake,0.35);
+  boom(ship===G.player?0.6/Math.sqrt(ship.guns/3):clamp(0.7-dist/300,0,0.6));
+  if(ship===G.player) G.shake=Math.max(G.shake,0.35);
 }
 function fireBow(ship){
   if(ship.bowReload>0||ship.sinking) return false;
   ship.bowReload=BOW_RELOAD;
   if(ship.kind==='player'&&G.disguise){ setDisguise(false); toast('The black flag goes up.',1.6); }
   G.pending.push({at:G.t,ship,bow:true,z:0.55},{at:G.t+0.11,ship,bow:true,z:-0.55});
+  if(ship===G.player) net.playerFired('bow',false,ship.guns);
   return true;
 }
 function launchBow(ship,xOff){
@@ -837,11 +843,12 @@ function launchBow(ship,xOff){
   const x=ship.x+fx*8.6+px*xOff, z=ship.z+fz*8.6+pz*xOff, y=ship.y+2;
   const v=BALL_V*1.08+ship.speed;
   const m=new THREE.Mesh(ballGeo,ballMat); m.position.set(x,y,z); scene.add(m);
-  G.balls.push({m,x,y,z,vx:fx*v+rand(-1,1),vy:rand(5.5,6.5),vz:fz*v+rand(-1,1),owner:'player',life:4,dmg:BOW_DMG});
+  G.balls.push({m,x,y,z,vx:fx*v+rand(-1,1),vy:rand(5.5,6.5),vz:fz*v+rand(-1,1),owner:ship.remote?'remote':'player',life:4,dmg:BOW_DMG});
   for(let i=0;i<3;i++) emit(pools.smoke,x+fx*rand(0,2),y+rand(0,.5),z+fz*rand(0,2),fx*rand(2,5)+rand(-1,1),rand(.6,1.4),fz*rand(2,5)+rand(-1,1),rand(1.4,2),.8,3);
   emit(pools.fire,x+fx*.6,y,z+fz*.6,fx*3,0,fz*3,0.16,0.8,1.6);
-  boom(0.45); G.shake=Math.max(G.shake,0.25);
-  flashLight.position.set(x+fx,y+0.6,z+fz); flashLight.distance=30; flashLight.intensity=Math.max(flashLight.intensity,2);
+  const mine=ship===G.player, bd=Math.hypot(ship.x-G.player.x,ship.z-G.player.z);
+  boom(mine?0.45:clamp(0.6-bd/300,0,0.45)); if(mine) G.shake=Math.max(G.shake,0.25);
+  if(bd<160) flashLight.position.set(x+fx,y+0.6,z+fz); flashLight.distance=30; flashLight.intensity=Math.max(flashLight.intensity,2);
 }
 const KEG_GEO=new THREE.CylinderGeometry(0.9,0.9,1.6,10), KEG_BAND=new THREE.CylinderGeometry(0.95,0.95,0.18,10);
 const KEG_MAT=lam(0x6b4423), KEG_BAND_MAT=lam(0x2a2622);
@@ -895,6 +902,7 @@ function damage(s,amt,bx,by,bz,sur){
   for(let i=0;i<7;i++) emit(pools.wood,bx,by,bz,rand(-5,5),rand(4,10),rand(-5,5),1.4,1,1,20,rand(4,9));
   for(let i=0;i<2;i++) emit(pools.smoke,bx,by,bz,rand(-1,1),rand(1,2),rand(-1,1),1.6,.6,2.2);
   const dist=Math.hypot(s.x-G.player.x,s.z-G.player.z); crack(clamp(0.7-dist/250,0,0.7));
+  if(s.puppet){ s.hull+=amt; G.lastCombat=G.t; net.reportHit(s,amt,bx,by,bz,sur); return; } // the host decides
   if(s.kind==='player'){
     G.lastCombat=G.t; const f=$('flash'); f.style.opacity='1'; setTimeout(()=>f.style.opacity='0',140); G.shake=Math.max(G.shake,0.5);
     if(Math.random()<0.3) loseCrew(1);
@@ -907,13 +915,14 @@ function damage(s,amt,bx,by,bz,sur){
   if(s.kind==='ally'||s.released) return;
   if(!s.struck && (s.hull<=s.maxHull*0.25 || (sur && s.kind!=='navy' && s.hull<=s.maxHull*0.65))){
     s.struck=true; s.mesh.flag.visible=false;
-    toast(({navy:'The navy frigate',merchant:'The merchant',galleon:'The treasure galleon'}[s.kind])+(sur?' is caught with her guns cold and strikes at once!':' strikes her colors.')+' Come alongside slowly to board.',3.4);
+    if(!net.struckBy(s,sur)) toast(({navy:'The navy frigate',merchant:'The merchant',galleon:'The treasure galleon'}[s.kind])+(sur?' is caught with her guns cold and strikes at once!':' strikes her colors.')+' Come alongside slowly to board.',3.4);
   }
 }
 function sinkShip(s,looted){
   if(s.sinking) return; s.sinking=0.001;
   if(s===G.galleon) G.galleon=null;
   if(s.kind==='ally'){ if(s===G.ally){ G.ally=null; G.allyQuest=false; } addMorale(-5); toast('The Swallow goes down with all hands.',2.8); return; }
+  if(net.claimSink(s)) return; // another captain fired the last shot
   if(s.released){ G.notoriety+=0.3; return; }
   G.notoriety+=({navy:1,merchant:0.55,galleon:2}[s.kind])*(G.letter&&s.kind!=='navy'?0.5:1);
   if(s.coin>0){ G.lastPrizeDay=G.day; addMorale(4); }
@@ -1368,11 +1377,11 @@ function boardEvent(s){
   const mo={navy:12,merchant:8,galleon:25}[s.kind];
   openEvent({kicker:`Day ${G.day} · Prize taken`,title:s.kind==='galleon'?'The San Ysidro strikes':'She strikes her colors',body:lines.join(' '),note,
     options:[
-      {label:'Strip her and burn her',hint:`All coin and cargo. Morale +${mo}. Notoriety rises.`,fn:()=>{ takePrize(s,1); s.sinking=0.001; return null; }},
+      {label:'Strip her and burn her',hint:`All coin and cargo. Morale +${mo}. Notoriety rises.`,fn:()=>{ takePrize(s,1); s.sinking=0.001; net.prize(s,'burn'); return null; }},
       {label:'Take the cargo and let her sail',hint:'All coin and cargo, half the notoriety, less glory. A few of her sailors may sign on.',fn:()=>{
-        takePrize(s,0.5); const r=Math.max(0,Math.min(maxCrew()-G.crew,Math.round(rand(2,5)))); G.crew+=r; s.released=true;
+        takePrize(s,0.5); const r=Math.max(0,Math.min(maxCrew()-G.crew,Math.round(rand(2,5)))); G.crew+=r; s.released=true; net.prize(s,'release');
         if(r) setTimeout(()=>toast(`${plural(r,'sailor','sailors')} from her crew sign on with you.`,2.6),3100); return null; }},
-      tgt?{label:'Fit her as a fireship',hint:`No plunder. Fill her with pitch and powder and send her burning into ${SHIP_NAME[tgt.kind]} nearby.`,fn:()=>{ makeFireship(s); return null; }}:null
+      tgt?{label:'Fit her as a fireship',hint:`No plunder. Fill her with pitch and powder and send her burning into ${SHIP_NAME[tgt.kind]} nearby.`,fn:()=>{ makeFireship(s); net.prize(s,'fireship'); return null; }}:null
     ].filter(Boolean)});
 }
 function makeFireship(s){ s.struck=false; s.fireship=true; s.burn=0; s.maxSpeed=14; s.sailFrac=1; s.coin=0; s.cargo={}; addMorale(4); G.notoriety+=0.3;
@@ -1547,7 +1556,7 @@ function poseShip(s,dt,eff){
 
 function enemyAI(e,dt){
   if(e.sinking) return;
-  const p=G.player;
+  let p=G.player;
   let desired=e.h;
   if(e.fireship){
     const tg=nearestWarship(e,600); e.burn+=dt;
@@ -1559,13 +1568,15 @@ function enemyAI(e,dt){
     return;
   }
   if(e.struck&&!e.released){ e.sailFrac=0; e.turn=0; return; }
+  const tc=net.aiTarget(e); if(tc) p=tc.s;
+  const isMe=p===G.player;
   // navy may engage the allied Swallow if she is nearer than you
   let T=p;
   if(e.kind==='navy'&&G.ally&&!G.ally.sinking&&Math.hypot(G.ally.x-e.x,G.ally.z-e.z)<Math.hypot(p.x-e.x,p.z-e.z)) T=G.ally;
   if(e.kind==='ally'){ const tg=nearestWarship(e,320); if(tg) T=tg; }
   const dx=T.x-e.x, dz=T.z-e.z, dist=Math.hypot(dx,dz), ang=Math.atan2(dx,dz);
-  const pd=Math.hypot(p.x-e.x,p.z-e.z), seen=!G.disguise||pd<recognize()||G.t-G.lastCombat<4;
-  const alive=G.running&&!G.over&&((T!==p)||(!G.safe&&!G.docked&&seen));
+  const pd=Math.hypot(p.x-e.x,p.z-e.z), seen=!(isMe?G.disguise:tc.disguised)||pd<recognize()||G.t-G.lastCombat<4;
+  const alive=isMe?G.running&&!G.over&&((T!==p)||(!G.safe&&!G.docked&&seen)):((T!==p)||(!tc.docked&&!tc.safe&&seen));
   if(e.released){ e.sailFrac=0.8; desired=Math.atan2(e.x-p.x,e.z-p.z); }
   else if(e.kind==='ally'){
     if(T!==p){ e.sailFrac=1; if(dist>70) desired=ang+0.3; else desired=ang+(dist<30?2.1:PI/2); const rel=wrap(ang-e.h); if(dist<80){ if(Math.abs(rel-PI/2)<0.32) fire(e,1); else if(Math.abs(rel+PI/2)<0.32) fire(e,-1); } }
@@ -1678,7 +1689,7 @@ function update(dt){
     p.turn=0; G.overT+=dt; if(G.overT>2.6 && $('overlay').hidden) showGameOver();
   }
   moveShip(p,dt,true);
-  for(const e of G.enemies){ enemyAI(e,dt); moveShip(e,dt,false); }
+  for(const e of G.enemies){ if(e.puppet){ net.posePuppet(e,dt); continue; } enemyAI(e,dt); moveShip(e,dt,false); }
   const all=[p,...G.enemies];
   for(let i=0;i<all.length;i++) for(let j=i+1;j<all.length;j++) separate(all[i],all[j]);
   // pending broadside shots
@@ -1688,7 +1699,8 @@ function update(dt){
     const b=G.balls[i]; b.vy-=GRAV*dt; b.x+=b.vx*dt; b.y+=b.vy*dt; b.z+=b.vz*dt; b.life-=dt; b.m.position.set(b.x,b.y,b.z);
     if(Math.random()<dt*22) emit(pools.trail,b.x,b.y,b.z,rand(-.3,.3),rand(.2,.6),rand(-.3,.3),0.8,0.18,0.7);
     let done=false;
-    if(b.owner==='player'){ for(const e of G.enemies){ if(e.kind==='ally'||(b.ally&&e.released)) continue; if(hitTest(e,b.x,b.y,b.z)){ damage(e,b.dmg||BALL_DMG,b.x,b.y,b.z,b.sur); done=true; break; } } }
+    if(b.owner==='remote'){ for(const e of G.enemies){ if(e.kind!=='ally'&&hitTest(e,b.x,b.y,b.z)){ for(let k=0;k<6;k++) emit(pools.wood,b.x,b.y,b.z,rand(-5,5),rand(4,10),rand(-5,5),1.4,1,1,20,rand(4,9)); done=true; break; } } }
+    else if(b.owner==='player'){ for(const e of G.enemies){ if(e.kind==='ally'||(b.ally&&e.released)) continue; if(hitTest(e,b.x,b.y,b.z)){ damage(e,b.dmg||BALL_DMG,b.x,b.y,b.z,b.sur); done=true; break; } } }
     else if(!G.over && hitTest(p,b.x,b.y,b.z)){ damage(p,6,b.x,b.y,b.z); done=true; }
     else if(G.ally && hitTest(G.ally,b.x,b.y,b.z)){ damage(G.ally,6,b.x,b.y,b.z); done=true; }
     if(!done && b.y<waveH(b.x,b.z,t)){ splashAt(b.x,b.z,t,false); const d=Math.hypot(b.x-p.x,b.z-p.z); plop(clamp(0.5-d/200,0,0.5)); done=true; }
@@ -1705,7 +1717,8 @@ function update(dt){
   $('boardWrap').querySelector('.lbl').textContent=fewHands?'Too few hands to board':(target&&p.speed>=6&&G.board<=0)?'Ease off sail':'Hold alongside';
   // cleanup & spawning
   for(let i=G.enemies.length-1;i>=0;i--){
-    const e=G.enemies[i]; const d=Math.hypot(e.x-p.x,e.z-p.z);
+    const e=G.enemies[i]; if(e.puppet) continue;
+    const d=net.captainDist(e.x,e.z) ?? Math.hypot(e.x-p.x,e.z-p.z);
     if((e.sinking&&e.sinking>7)||d>(e===G.galleon?1000:800)||(e.released&&d>380)){
       if(e===G.galleon&&!e.sinking){ G.galleon=null; toast('The treasure galleon slipped over the horizon.',2.8); }
       if(e===G.ally){ G.ally=null; G.allyQuest=false; }
@@ -1713,8 +1726,8 @@ function update(dt){
   }
   G.notoriety=Math.max(0,G.notoriety-dt*0.012*(G.knighted?3:1));
   G.spawnT-=dt;
-  const want=Math.round((3+Math.min(3,Math.floor(G.notoriety)))*(1-0.5*G.storm));
-  if(G.running && !G.over && G.spawnT<=0 && G.enemies.filter(e=>!e.sinking&&!e.released&&e.kind!=='ally'&&e.kind!=='galleon').length<want){
+  const want=Math.round((3+Math.min(3,Math.floor(net.maxNotoriety(G.notoriety)))+net.extraShips())*(1-0.5*G.storm));
+  if(((G.running && !G.over) || net.hostingOthers()) && G.spawnT<=0 && G.enemies.filter(e=>!e.sinking&&!e.released&&e.kind!=='ally'&&e.kind!=='galleon').length<want){
     G.spawnT=5; spawnEnemy(Math.random()<Math.min(0.75,0.3+G.notoriety*0.12)?'navy':'merchant');
   }
   updateCrates(dt,t); updateKegs(dt,t);
@@ -1875,7 +1888,7 @@ function frame(now){
 
 /* idle scene behind the title card */
 function boot(data){
-  net.attach({THREE,scene,camera,G,$,toast,makeShip,removeShip,poseShip,shipFx,emit:(...a)=>emit(...a),pools,waveH,
+  net.attach({THREE,scene,camera,G,$,toast,makeShip,removeShip,poseShip,shipFx,moveShip,damage,sinkShip,remoteFire,remoteBow,nearestPort,emit:(...a)=>emit(...a),pools,waveH,
     get sailLevel(){ return sailLevel; }});
   renderTitle();
   G.player=makeShip('player',0,0,G.wind+PI/2); G.player.sailFrac=0.6; sailLevel=1; setSail(1);

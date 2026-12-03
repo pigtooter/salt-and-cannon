@@ -1,11 +1,12 @@
 // Multiplayer glue between the game (src/game.js) and the PeerJS session.
-// Milestone 1: captains host or join a sea by room code and see each other's
-// ships sail. Each peer still runs its own AI ships and combat (see
-// docs/MULTIPLAYER.md, milestone 2 onward).
+// Milestone 1: captains host or join a sea by room code and see each other's ships.
+// Milestone 2/3: the host runs every AI ship. Clients see them as "puppets" posed
+// from snapshots, everyone sees everyone's shots, a client's hits are applied by
+// the host, and sinkings and surrenders are credited to the captain who earned them.
 
 import { NetSession } from './session.js';
 import { InterpBuffer } from './interp.js';
-import { MSG, SNAPSHOT_HZ, PLAYER_STATE_HZ, INTERP_DELAY_MS, packCaptain, unpackCaptain } from './protocol.js';
+import { MSG, SNAPSHOT_HZ, PLAYER_STATE_HZ, INTERP_DELAY_MS, packCaptain, unpackCaptain, packShip, unpackShip } from './protocol.js';
 
 const NAME_KEY = 'sc-captain';
 const STALE_MS = 4000;
@@ -15,6 +16,11 @@ let session = null;
 let sendT = 0, badgeT = 0;
 const remotes = new Map(); // captainId -> {buf, ship, label, name, seen, sank}
 const latest = new Map();  // host only: captainId -> packed state, relayed in snapshots
+const notoriety = new Map(); // host only: captainId -> notoriety, for spawn pressure
+const puppets = new Map();   // client only: world ship netId -> ship in G.enemies
+const gone = new Set();      // client only: netIds already sunk and removed here
+let nextNetId = 1;           // host only
+let credit = null;           // host only: captain id whose hit is being applied right now
 
 /** Where to find the PeerJS signaling server. Defaults to PeerJS's free cloud broker.
  *  Override for local testing with ?peer=localhost:9000 or VITE_PEER_HOST/PORT/PATH/SECURE. */
@@ -110,7 +116,10 @@ function leaveSea() {
   if (session) session.leave();
   session = null;
   for (const id of [...remotes.keys()]) dropRemote(id);
-  latest.clear();
+  latest.clear(); notoriety.clear();
+  // world ships we were mirroring become ordinary local ships again
+  for (const e of puppets.values()) { e.puppet = false; e.buf = null; }
+  puppets.clear(); gone.clear();
   setOnline(false);
 }
 
@@ -143,6 +152,7 @@ function wireSession() {
   s.on(MSG.STATE, (from, m) => { // host receives a client's ship
     if (s !== session) return;
     if (!Array.isArray(m.c)) return;
+    if (typeof m.n === 'number') notoriety.set(from, m.n);
     m.c[0] = from; // never trust the sender's id
     latest.set(from, m.c);
     pushRemote(from, m.c);
@@ -153,6 +163,50 @@ function wireSession() {
     for (const c of m.caps || []) {
       if (c[0] === s.myId) continue;
       pushRemote(c[0], c);
+    }
+    if (Array.isArray(m.ships)) applyWorld(m.ships);
+  });
+  s.on(MSG.FIRE, (from, m) => {
+    if (s !== session) return;
+    if (m.w != null) { // an AI ship fired (host -> clients)
+      const e = puppets.get(m.w);
+      if (e && !e.sinking) { api.remoteFire(e, m.side, false); api.G.lastCombat = api.G.t; }
+      return;
+    }
+    const cid = s.isHost ? from : m.c;   // a captain fired
+    if (s.isHost) s.send({ ...m, c: from }, from);
+    const r = remotes.get(cid);
+    if (!r || !r.ship) return;
+    r.ship.guns = Math.max(1, Math.min(8, m.guns | 0 || 3));
+    if (m.side === 'bow') api.remoteBow(r.ship); else api.remoteFire(r.ship, m.side, !!m.sur);
+  });
+  s.on(MSG.HIT, (from, m) => { // host: a client's shot landed on one of our ships
+    if (s !== session || !s.isHost) return;
+    const e = api.G.enemies.find(x => x.netId === m.id);
+    if (!e || e.sinking) return;
+    const amt = Math.max(0, Math.min(60, +m.amt || 0));
+    credit = from;
+    try { api.damage(e, amt, +m.x || e.x, +m.y || e.y + 1.5, +m.z || e.z, !!m.sur); } finally { credit = null; }
+  });
+  s.on(MSG.PRIZE, (from, m) => { // host: a client boarded one of our ships
+    if (s !== session || !s.isHost) return;
+    const e = api.G.enemies.find(x => x.netId === m.id);
+    if (!e || e.sinking || e.released || !e.struck) return; // someone else got her first
+    if (e === api.G.galleon) api.G.galleon = null;
+    if (m.o === 'burn') { e.coin = 0; e.cargo = {}; e.sinking = 0.001; }
+    else if (m.o === 'release') { e.coin = 0; e.cargo = {}; e.released = true; }
+    else if (m.o === 'fireship') { e.struck = false; e.fireship = true; e.burn = 0; e.maxSpeed = 14; e.sailFrac = 1; e.coin = 0; e.cargo = {}; }
+  });
+  s.on(MSG.EVENT, (_from, m) => { // client: world news from the host
+    if (s !== session) return;
+    const e = puppets.get(m.id);
+    if (m.e === 'sunk') {
+      if (!e || e.sinking) return;
+      if (m.by === s.myId) { e.puppet = false; api.sinkShip(e, false); e.puppet = true; } // our shot: our gold and notoriety
+      else e.sinking = 0.001;
+    } else if (m.e === 'struck' && e && m.by === s.myId) {
+      api.toast(({ navy: 'The navy frigate', merchant: 'The merchant', galleon: 'The treasure galleon' }[e.kind] || 'She') +
+        (m.sur ? ' is caught with her guns cold and strikes at once!' : ' strikes her colors.') + ' Come alongside slowly to board.', 3.4);
     }
   });
 }
@@ -208,10 +262,12 @@ export function update(dt) {
         sendT = 1 / SNAPSHOT_HZ;
         const caps = [...latest.values()];
         if (mine) caps.push(packCaptain(0, p, { docked: !!G.docked, disguised: G.disguise }));
-        if (session.conns.size) session.send({ type: MSG.SNAPSHOT, t: G.t, caps });
+        const ships = [];
+        for (const e of G.enemies) { if (e.netId == null) e.netId = nextNetId++; ships.push(packShip(e)); }
+        if (session.conns.size) session.send({ type: MSG.SNAPSHOT, t: G.t, caps, ships });
       } else if (session.isConnected) {
         sendT = 1 / PLAYER_STATE_HZ;
-        if (mine) session.send({ type: MSG.STATE, c: packCaptain(session.myId, p, { docked: !!G.docked, disguised: G.disguise }) });
+        if (mine) session.send({ type: MSG.STATE, c: packCaptain(session.myId, p, { docked: !!G.docked, disguised: G.disguise }), n: G.notoriety });
       }
     }
     badgeT -= dt;
@@ -233,15 +289,125 @@ export function update(dt) {
     }
     if (!r.ship) {
       r.ship = api.makeShip('player', st.x, st.z, st.h);
+      r.ship.remote = true; r.ship.capId = id;
       r.label = makeLabel(r.name);
       r.ship.mesh.group.add(r.label);
       r.sank = false;
     }
     const s = r.ship;
+    r.docked = st.docked; r.disguised = st.disguised; s.hull = st.hullFrac * s.maxHull;
     s.x = st.x; s.z = st.z; s.h = st.h; s.speed = st.speed; s.sailFrac = st.sailFrac; s.turn = st.turn;
     api.poseShip(s, dt);
     api.shipFx(s, dt, false);
   }
+}
+
+// ---------- world ships ----------
+const online = () => !!(session && session.online);
+export const isHost = () => online() && session.isHost;
+export const isClient = () => online() && !session.isHost && !!session.isConnected;
+export const hostingOthers = () => isHost() && [...remotes.values()].some(r => r.ship);
+
+/** Host: every captain the AI may hunt, with what the AI needs to know about them. */
+function captains() {
+  const G = api.G, out = [];
+  if (G.running && !G.over && G.player) out.push({ s: G.player, me: true });
+  for (const r of remotes.values()) if (r.ship && !r.ship.sinking) out.push({ s: r.ship, me: false, docked: r.docked, disguised: r.disguised });
+  return out;
+}
+const portSafe = s => { const [, d] = api.nearestPort(s.x, s.z); return d < 115; };
+
+/** Host: the captain an AI ship should go after (nearest), or null to use the local player as before. */
+export function aiTarget(e) {
+  if (!hostingOthers()) return null;
+  let best = null, bd = Infinity;
+  for (const c of captains()) { const d = Math.hypot(c.s.x - e.x, c.s.z - e.z); if (d < bd) { bd = d; best = c; } }
+  if (!best || best.me) return null;
+  best.safe = portSafe(best.s);
+  return best;
+}
+/** Host: a random active captain to spawn ships around. */
+export function spawnCenter() {
+  if (!hostingOthers()) return null;
+  const c = captains(); return c.length ? c[Math.floor(Math.random() * c.length)].s : null;
+}
+/** Host: distance from x,z to the nearest captain (for despawning). */
+export function captainDist(x, z) {
+  if (!hostingOthers()) return null;
+  let bd = Infinity; for (const c of captains()) bd = Math.min(bd, Math.hypot(c.s.x - x, c.s.z - z));
+  return bd === Infinity ? null : bd;
+}
+export const extraShips = () => hostingOthers() ? Math.min(6, 2 * [...remotes.values()].filter(r => r.ship).length) : 0;
+export function maxNotoriety(mine) { let n = mine; if (isHost()) for (const v of notoriety.values()) n = Math.max(n, v); return n; }
+
+/** Called when the local captain fires. */
+export function playerFired(side, sur, guns) {
+  if (!online() || (!session.isHost && !session.isConnected)) return;
+  session.send({ type: MSG.FIRE, c: session.myId, side, sur: !!sur, guns });
+}
+/** Host: an AI ship fired; clients replay it so its balls can hit them. */
+export function aiFired(e, side) { if (isHost() && session.conns.size) session.send({ type: MSG.FIRE, w: e.netId, side }); }
+
+/** Client: our shot hit a world ship. */
+export function reportHit(e, amt, x, y, z, sur) {
+  if (isClient()) session.send({ type: MSG.HIT, id: e.netId, amt, sur: !!sur, x, y, z });
+}
+/** Host: a ship struck. Returns true if a client caused it (they get the message, not us). */
+export function struckBy(e, sur) {
+  if (!isHost() || e.netId == null) return false;
+  session.send({ type: MSG.EVENT, e: 'struck', id: e.netId, by: credit ?? 0, sur: !!sur });
+  return credit != null;
+}
+/** Host: a ship is going down. Returns true if a client fired the last shot (rewards are theirs). */
+export function claimSink(e) {
+  if (!isHost() || e.netId == null) return false;
+  session.send({ type: MSG.EVENT, e: 'sunk', id: e.netId, by: credit ?? 0 });
+  if (credit == null) return false;
+  if (e === api.G.galleon) api.G.galleon = null;
+  e.coin = 0; e.cargo = {};
+  return true;
+}
+/** Client: we boarded a world ship; tell the host what we did with her. */
+export function prize(e, o) { if (isClient() && e.puppet) session.send({ type: MSG.PRIZE, id: e.netId, o }); }
+
+function applyWorld(list) {
+  const G = api.G, now = performance.now();
+  for (const a of list) {
+    const st = unpackShip(a);
+    if (gone.has(st.netId)) continue;
+    let e = puppets.get(st.netId);
+    if (e && !G.enemies.includes(e)) { puppets.delete(st.netId); e = null; } // a voyage restart cleared it
+    if (!e) {
+      if (st.sinking) continue; // don't conjure a ship just to watch it sink
+      e = api.makeShip(st.kind, st.x, st.z, st.h);
+      e.puppet = true; e.netId = st.netId; e.buf = new InterpBuffer();
+      G.enemies.push(e); puppets.set(st.netId, e);
+    }
+    e.seen = now;
+    e.buf.push(now, st);
+    e.hull = st.hullFrac * e.maxHull;
+    const struck = st.surrendered && !st.fireship;
+    if (struck !== e.struck) { e.struck = struck; e.mesh.flag.visible = !struck; }
+    if (st.released) e.released = true;
+    e.fireship = st.fireship;
+    if (st.sinking && !e.sinking) e.sinking = 0.001;
+  }
+  for (const [id, e] of puppets) {
+    if ((e.sinking && e.sinking > 7) || now - (e.seen || 0) > 3000) {
+      api.removeShip(e); const i = G.enemies.indexOf(e); if (i >= 0) G.enemies.splice(i, 1);
+      puppets.delete(id); if (e.sinking) gone.add(id);
+    }
+  }
+}
+
+/** Client: move a world ship to where the host says it is. */
+export function posePuppet(e, dt) {
+  if (e.sinking) { api.moveShip(e, dt, false); return; }
+  const st = e.buf && e.buf.sample(performance.now() - INTERP_DELAY_MS);
+  if (!st) return;
+  e.x = st.x; e.z = st.z; e.h = st.h; e.speed = st.speed; e.sailFrac = st.sailFrac; e.turn = st.turn;
+  api.poseShip(e, dt);
+  api.shipFx(e, dt, false);
 }
 
 /** Draws other captains on the chart. mp maps world x,z to chart pixels. */
