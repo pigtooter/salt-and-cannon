@@ -122,12 +122,7 @@
     <p id="ovLegacy" class="legacy" hidden></p>
     <div class="keys">Keyboard: <kbd>A</kbd><kbd>D</kbd> steer · <kbd>W</kbd><kbd>S</kbd> sails · hold <kbd>Q</kbd>/<kbd>E</kbd> to aim, release to fire · <kbd>Space</kbd> bow guns · <kbd>X</kbd> keg · <kbd>C</kbd> false colors · <kbd>F</kbd> dock or land · <kbd>1</kbd>–<kbd>3</kbd> choose</div>
     <div class="ovBtns"><button id="startBtn" type="button">Set sail</button><button id="newBtn" type="button" hidden>New voyage</button></div>
-    <details id="backup"><summary>Back up or restore a voyage</summary>
-      <div class="bk"><button id="copySave" type="button" class="pbtn">Copy save code</button>
-        <textarea id="saveCode" rows="3" placeholder="Paste a save code here" aria-label="Save code"></textarea>
-        <button id="loadCode" type="button" class="pbtn">Load this voyage</button>
-        <p id="codeMsg" role="status"></p></div></details>
-    <details id="crew"><summary>Sail with friends</summary>
+    <details id="crew"><summary>⚓ Sail with friends (multiplayer)</summary>
       <div class="bk">
         <input id="capName" maxlength="24" placeholder="Your captain's name" aria-label="Captain's name" autocomplete="off">
         <button id="hostBtn" type="button" class="pbtn">Host a sea</button>
@@ -135,6 +130,11 @@
         <p id="netMsg" role="status"></p>
         <button id="leaveBtn" type="button" class="pbtn" hidden>Leave this sea</button>
       </div></details>
+    <details id="backup"><summary>Back up or restore a voyage</summary>
+      <div class="bk"><button id="copySave" type="button" class="pbtn">Copy save code</button>
+        <textarea id="saveCode" rows="3" placeholder="Paste a save code here" aria-label="Save code"></textarea>
+        <button id="loadCode" type="button" class="pbtn">Load this voyage</button>
+        <p id="codeMsg" role="status"></p></div></details>
   </div>
 </div>
 

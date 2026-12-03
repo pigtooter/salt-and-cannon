@@ -186,3 +186,12 @@ canvas#sea{position:fixed;inset:0;width:100%;height:100%;display:block}
 #netMsg{margin:0;min-height:1em;font-size:12.5px}
 #netMsg b{color:var(--brass);letter-spacing:.15em;font-size:15px}
 #netBadge{font:800 11px var(--font-ui);letter-spacing:.06em;text-transform:uppercase;color:var(--parch);background:var(--panel,rgba(21,16,11,.72));border:1px solid var(--panel-edge);border-radius:5px;padding:5px 8px;margin-top:6px;text-align:center;pointer-events:none}
+/* Short screens (phones held sideways): trim the title card so the buttons and
+   the multiplayer panel fit without scrolling. */
+@media (max-height:520px){
+  #overlay .card{padding:14px 18px;gap:9px;max-width:460px}
+  #ovTitle{font-size:28px;margin:0}
+  #ovBody{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;margin:0}
+  #overlay .keys{display:none}
+}
+@media (pointer:coarse){ #overlay .keys{display:none} }
