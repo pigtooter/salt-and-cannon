@@ -42,7 +42,15 @@ function resize(){
   renderer.setSize(w,h,false);
   camera.aspect=w/h; camera.fov=w<h?74:58; camera.updateProjectionMatrix();
 }
-addEventListener('resize',resize); resize();
+// iOS often reports the old size during the rotation itself, so check again once it settles.
+let lastW=0,lastH=0;
+function fit(){ scrollTo(0,0); if(innerWidth!==lastW||innerHeight!==lastH){ lastW=innerWidth; lastH=innerHeight; resize(); } }
+function refit(){ fit(); for(const ms of [100,300,700]) setTimeout(fit,ms); }
+addEventListener('resize',refit); addEventListener('orientationchange',refit);
+if(window.visualViewport) visualViewport.addEventListener('resize',refit);
+if(screen.orientation&&screen.orientation.addEventListener) screen.orientation.addEventListener('change',refit);
+setInterval(fit,1000); // cheap safety net for missed events
+resize();
 
 /* ---------- sky ---------- */
 const sky=new THREE.Mesh(new THREE.SphereGeometry(1600,32,16),new THREE.ShaderMaterial({
