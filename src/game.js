@@ -777,6 +777,11 @@ function spawnEnemy(kind){
 }
 
 function startGame(sv){
+  setTimeout(()=>{ // one-time mouse tip for PC captains
+    if(!G.running||G.over||!document.body.classList.contains('desk')) return;
+    try{ if(localStorage.getItem('sc-mouse-tip')) return; localStorage.setItem('sc-mouse-tip','1'); }catch(e){}
+    toast('Hold right-click on either side of the ship to aim, release to fire. Left-click fires at once. Scroll to set sail.',6);
+  },7000);
   for(const e of G.enemies) removeShip(e); if(G.player) removeShip(G.player);
   for(const b of G.balls) scene.remove(b.m);
   G.enemies=[];G.balls=[];G.pending=[];
@@ -1017,6 +1022,27 @@ addEventListener('keydown',e=>{
   if(e.code==='KeyC') toggleColors();
 });
 addEventListener('keyup',e=>{ keys[e.code]=false; if(e.code==='KeyQ') releaseAim(1); if(e.code==='KeyE') releaseAim(-1); });
+// ---- Mouse (PC): hold right-click on a side to aim, release to fire; left-click fires that side at once;
+// middle-click fires the bow chasers; the scroll wheel sets sail.
+const seaEl=$('sea');
+let mouseAim=0, wheelT=0;
+const sideAt=e=>e.clientX<innerWidth/2?1:-1; // camera rides astern, so the left of the screen is port
+seaEl.addEventListener('contextmenu',e=>e.preventDefault());
+seaEl.addEventListener('pointerdown',e=>{
+  if(e.pointerType!=='mouse') return;
+  initAudio();
+  if(!G.running||G.over||G.docked||G.paused) return;
+  if(e.button===2){ e.preventDefault(); mouseAim=sideAt(e); startAim(mouseAim); try{seaEl.setPointerCapture(e.pointerId);}catch(_){} }
+  else if(e.button===0){ if(mouseAim){ const s=mouseAim; mouseAim=0; releaseAim(s); } else playerFire(sideAt(e)); }
+  else if(e.button===1){ e.preventDefault(); playerBow(); }
+});
+seaEl.addEventListener('pointerup',e=>{ if(e.pointerType==='mouse'&&e.button===2&&mouseAim){ const s=mouseAim; mouseAim=0; releaseAim(s); } });
+seaEl.addEventListener('pointercancel',()=>{ if(mouseAim&&G.aim===mouseAim) G.aim=0; mouseAim=0; });
+seaEl.addEventListener('wheel',e=>{
+  e.preventDefault();
+  if(!G.running||G.over||G.docked||G.paused||performance.now()<wheelT||!e.deltaY) return;
+  wheelT=performance.now()+180; setSail(sailLevel+(e.deltaY<0?1:-1));
+},{passive:false});
 function setSail(l){ sailLevel=clamp(l,0,2); $('sailTxt').textContent=SAIL_NAMES[sailLevel]; }
 function playerFire(side){ initAudio(); if(G.running&&!G.over&&!G.docked&&!G.paused) fire(G.player,side); }
 $('sailUp').addEventListener('pointerdown',e=>{e.preventDefault(); initAudio(); setSail(sailLevel+1);});

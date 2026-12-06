@@ -260,8 +260,13 @@ function wireSession() {
 function syncClock(s, hostT) {
   if (typeof hostT !== 'number') return;
   const est = hostT + (s.rtt || 0) / 2000;
-  const d = est - api.G.t;
-  if (Math.abs(d) > 1) api.G.t = est; else api.G.t += d * 0.1;
+  const G = api.G, d = est - G.t;
+  const step = Math.abs(d) > 1 ? d : d * 0.1;
+  G.t += step;
+  // Anything scheduled on the game clock moves with it, or queued guns would
+  // hang (clock pulled back) or fire all at once (clock pushed forward).
+  for (const q of G.pending) q.at += step;
+  if (G.lastCombat != null) G.lastCombat += step;
 }
 
 // ---------- remote captains ----------

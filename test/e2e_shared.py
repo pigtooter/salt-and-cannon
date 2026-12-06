@@ -10,6 +10,12 @@ def check(name, cond, detail=""):
     global ok
     ok &= bool(cond); print(("PASS " if cond else "FAIL ") + name, detail)
 A = "window.__scNet.api"
+def wait_until(pg, js, timeout_s=12):
+    """Polls pg until js is truthy; game time can run slower than real time on a busy machine."""
+    for _ in range(int(timeout_s * 4)):
+        if pg.evaluate(js): return True
+        pg.wait_for_timeout(250)
+    return False
 with sync_playwright() as p:
     b = p.chromium.launch(args=ARGS)
     errs = {"host": [], "guest": []}
@@ -90,7 +96,8 @@ with sync_playwright() as p:
     line_up()
     h0 = host.evaluate(f"() => {A}.G.player.hull")
     for key in ("KeyE", "KeyQ"):
-        guest.keyboard.down(key); guest.wait_for_timeout(400); guest.keyboard.up(key); guest.wait_for_timeout(2500)
+        guest.keyboard.down(key); guest.wait_for_timeout(400); guest.keyboard.up(key); guest.wait_for_timeout(1500)
+    wait_until(host, f"() => {A}.G.player.hull < {h0}")
     h1 = host.evaluate(f"() => {A}.G.player.hull")
     check("guest's broadside damages the host", h1 < h0, f"(hull {h0} -> {h1})")
 
@@ -102,7 +109,8 @@ with sync_playwright() as p:
     line_up(); h0 = host.evaluate(f"() => {A}.G.player.hull")
     guest.evaluate(f"() => {{ const p = {A}.G.player; p.reload['1'] = 0; p.reload['-1'] = 0; }}")
     for key in ("KeyE", "KeyQ"):
-        guest.keyboard.down(key); guest.wait_for_timeout(400); guest.keyboard.up(key); guest.wait_for_timeout(2500)
+        guest.keyboard.down(key); guest.wait_for_timeout(400); guest.keyboard.up(key); guest.wait_for_timeout(1500)
+    host.wait_for_timeout(6000)
     h1 = host.evaluate(f"() => {A}.G.player.hull")
     check("with fighting off, the host takes no damage", h1 == h0, f"(hull {h0} -> {h1})")
     host.evaluate("() => { const c = document.getElementById('pvpChk'); c.checked = true; c.dispatchEvent(new Event('change')); }")
@@ -114,7 +122,8 @@ with sync_playwright() as p:
     g0 = guest.evaluate(f"() => {A}.G.gold")
     guest.evaluate(f"() => {{ const p = {A}.G.player; p.reload['1'] = 0; p.reload['-1'] = 0; }}")
     for key in ("KeyE", "KeyQ"):
-        guest.keyboard.down(key); guest.wait_for_timeout(400); guest.keyboard.up(key); guest.wait_for_timeout(2500)
+        guest.keyboard.down(key); guest.wait_for_timeout(400); guest.keyboard.up(key); guest.wait_for_timeout(1500)
+    wait_until(guest, f"() => {A}.G.gold >= {g0} + 100")
     over = host.evaluate(f"() => {A}.G.over"); g1 = guest.evaluate(f"() => {A}.G.gold")
     check("host goes down", over)
     check("guest is credited with half the host's gold", g1 - g0 == 100, f"(guest gold {g0} -> {g1})")
